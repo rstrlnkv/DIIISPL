@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace DIIISPL
 {
@@ -40,30 +41,67 @@ namespace DIIISPL
             return new Version(numbers[0], numbers[1], numbers[2], numbers[3]);
         }
 
-        /// <summary>
-        /// Whether a release is newer than the running program, both given as text ("v0.2.4-dev.2",
-        /// "0.2.4-dev.1+abc"). Comparing the numbers alone hid 0.2.4-dev.2 from 0.2.4-dev.1, so
-        /// equal numbers fall back to the -dev.N suffix; as in semver, no suffix beats any suffix.
-        /// </summary>
+        private const string Numeric = @"(?:0|[1-9][0-9]*)";
+        private static readonly Regex SupportedVersion = new Regex(
+            @"\Av?(?<base>" + Numeric + @"\." + Numeric + @"\." + Numeric +
+            @")(?:-(?<kind>dev|alpha|beta)\.(?<sequence>" + Numeric +
+            @"))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z",
+            RegexOptions.CultureInvariant);
+
         public static bool IsNewer(string candidate, string current)
         {
-            Version a = Parse(candidate);
-            if (a == null) return false;
-            Version b = Parse(current);
-            if (b == null) return true;
-            if (a != b) return a > b;
-            return PreRank(candidate) > PreRank(current);
+            Match a = SupportedVersion.Match(candidate ?? "");
+            if (!a.Success) return false;
+            Match b = SupportedVersion.Match(current ?? "");
+            if (!b.Success) return true;
+
+            string[] left = a.Groups["base"].Value.Split('.');
+            string[] right = b.Groups["base"].Value.Split('.');
+            for (int i = 0; i < left.Length; i++)
+            {
+                int comparison = CompareNumeric(left[i], right[i]);
+                if (comparison != 0) return comparison > 0;
+            }
+
+            int channelOrder = PreRank(a).CompareTo(PreRank(b));
+            if (channelOrder != 0) return channelOrder > 0;
+            return CompareNumeric(a.Groups["sequence"].Value, b.Groups["sequence"].Value) > 0;
         }
 
-        /// <summary>N of "-dev.N"; int.MaxValue for a release without a suffix.</summary>
-        private static int PreRank(string text)
+        private static int CompareNumeric(string a, string b)
         {
-            string s = text.Split('+')[0].Trim();
-            int dash = s.IndexOf('-');
-            if (dash < 0) return int.MaxValue;
-            string tail = s.Substring(s.LastIndexOf('.') + 1);
-            int n;
-            return int.TryParse(tail, NumberStyles.None, CultureInfo.InvariantCulture, out n) ? n : 0;
+            int lengthOrder = a.Length.CompareTo(b.Length);
+            return lengthOrder == 0 ? string.CompareOrdinal(a, b) : lengthOrder;
+        }
+
+        private static int PreRank(Match version)
+        {
+            string kind = version.Groups["kind"].Value;
+            // Historical dev.N is the same development tier as alpha.N.
+            if (kind.Length == 0) return 2;
+            return kind == "beta" ? 1 : 0;
+        }
+
+        public static string InstallerName(string tag, bool prerelease)
+        {
+            if (tag == null || !tag.StartsWith("v", StringComparison.Ordinal)) return null;
+            Match version = SupportedVersion.Match(tag);
+            if (!version.Success || version.Groups["kind"].Success != prerelease) return null;
+            // The deployed installer has only Stable and Dev variants.
+            return "DIIISPL-" + version.Groups["base"].Value + "-" +
+                (prerelease ? "dev" : "stable") + "-x64.msi";
+        }
+
+        public static bool MatchesInstaller(string expectedName, string name, string url)
+        {
+            Uri download;
+            return expectedName != null && string.Equals(name, expectedName, StringComparison.OrdinalIgnoreCase) &&
+                TryHttpsDownload(url, out download);
+        }
+
+        public static bool TryHttpsDownload(string text, out Uri url)
+        {
+            return Uri.TryCreate(text, UriKind.Absolute, out url) && url.Scheme == Uri.UriSchemeHttps;
         }
 
         /// <summary>

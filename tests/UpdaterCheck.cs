@@ -76,6 +76,35 @@ namespace DIIISPL
             // A tag without numbers is never an update.
             Newer("latest", "0.2.4", false);
 
+            Newer("v0.3.1-alpha.10", "0.3.1-dev.9", true);
+            Newer("v0.3.1-alpha.9", "0.3.1-dev.9", false);
+            Newer("v0.3.1-beta.0", "0.3.1-alpha.99999999999999999999", true);
+            Newer("v0.3.1", "0.3.1-beta.2", true);
+            Newer("v0.3.1+build.2", "0.3.1+build.1", false);
+            Newer("v0.3.1-alpha.01", "0.3.0", false);
+            Newer("v00.3.1", "0.3.0", false);
+            Newer("v0.3.1-rc.1", "0.3.0", false);
+            Newer("v0.3.1+bad_metadata", "0.3.0", false);
+            Newer("v0.3.1.0", "0.3.0", false);
+
+            string stable = "DIIISPL-0.3.1-stable-x64.msi";
+            string dev = "DIIISPL-0.3.1-dev-x64.msi";
+            Check(VersionText.InstallerName("v0.3.1", false) == stable, "Stable package");
+            Check(VersionText.InstallerName("v0.3.1-dev.1", true) == dev, "Legacy Dev package");
+            Check(VersionText.InstallerName("v0.3.1-alpha.1", true) == dev, "Alpha package");
+            Check(VersionText.InstallerName("v0.3.1-beta.1", true) == dev, "Beta package");
+            Check(VersionText.InstallerName("v0.3.1-beta.1", false) == null, "Mislabeled Beta");
+            Check(VersionText.InstallerName("v0.3.1", true) == null, "Mislabeled Stable");
+            Check(VersionText.InstallerName("0.3.1", false) == null, "Release tag requires v");
+            Check(!VersionText.MatchesInstaller(stable, dev, "https://example.invalid/DIIISPL-0.3.1-stable-x64.msi"), "Skip wrong channel MSI");
+            Check(!VersionText.MatchesInstaller(stable, "DIIISPL-0.3.0-stable-x64.msi", "https://example.invalid/DIIISPL-0.3.1-stable-x64.msi"), "Skip wrong version MSI");
+            Check(!VersionText.MatchesInstaller(stable, null, null), "Skip absent MSI");
+            Check(!VersionText.MatchesInstaller(stable, stable, ""), "Skip absent URL");
+            Check(!VersionText.MatchesInstaller(stable, stable, " "), "Skip blank URL");
+            Check(!VersionText.MatchesInstaller(stable, stable, "/releases/package.msi"), "Skip relative URL");
+            Check(!VersionText.MatchesInstaller(stable, stable, "http://example.invalid/package.msi"), "Skip HTTP URL");
+            Check(VersionText.MatchesInstaller(stable, stable, "https://example.invalid/DIIISPL-0.3.1-stable-x64.msi"), "Accept matching MSI");
+
             Shows("0.2.4-dev.1+abc123", "0.2.4-dev.1");
             Shows("  0.2.4  ", "0.2.4");
             Shows("0.2.4", "0.2.4");
