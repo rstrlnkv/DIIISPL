@@ -6,9 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.3.1-dev.1] - 2026-12-09
+
 ### Fixed
 
 - A new Dev build of the same number (0.2.4-dev.2 after 0.2.4-dev.1) is now offered as an update, and the update message shows the full version.
+- The updater skips releases without a matching installer and recognizes SemVer alpha and beta prereleases alongside legacy Dev builds.
 
 ## [0.3.0-dev.1] - 2026-11-13
 
