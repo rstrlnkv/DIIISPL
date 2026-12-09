@@ -133,14 +133,11 @@ compiled "$E" && fail "6b: repo with no commits, yet compiled (not refused befor
 ASM=$(grep -a -o 'AssemblyVersion("[0-9.]*")' "$ROOT/src/AssemblyInfo.cs" | sed 's/.*("\(.*\)")/\1/')
 ASM3=$(echo "$ASM" | cut -d. -f1-3)
 MSI="$ROOT/installer/build-msi.cmd"
-# Real run, in a sandbox that has the script and AssemblyInfo.cs but no
-# DIIISPL.exe: the script passes the version/channel checks, then stops at the
-# "no DIIISPL.exe" guard, before any download. One line is added to the COPY,
-# right after the checks, to print the version they computed.
+# Exercise the real validation block using a copy truncated before packaging.
 M="$T/msi"
 mkdir -p "$M/installer"
 mkdir -p "$M/src" && cp "$ROOT/src/AssemblyInfo.cs" "$M/src/AssemblyInfo.cs"
-sed 's/^\(endlocal & set .*\)\r\?$/\1\r\necho COMPUTED=%VERSION%\r/' "$MSI" > "$M/installer/build-msi.cmd"
+awk '{print} /^endlocal & set / {print "echo COMPUTED=%VERSION%"; print "exit /b 0"; exit}' "$MSI" > "$M/installer/build-msi.cmd"
 grep -aq '^echo COMPUTED=' "$M/installer/build-msi.cmd" || fail "7: setup: probe line not inserted"
 msi_sandbox() {   # env assignments... -> OUT, RC
   OUT=$(cd "$M" && env "$@" cmd //c ".\\installer\\build-msi.cmd" 2>&1 </dev/null)
@@ -152,14 +149,19 @@ else
   msi_sandbox DIIISPL_CHANNEL=stable
   GOTV=$(echo "$OUT" | tr -d '\r' | sed -n 's/^COMPUTED=//p')
   [ "$GOTV" = "$ASM3" ] || fail "7: build-msi.cmd computed version '$GOTV', AssemblyInfo.cs says $ASM3"
-  [ "$RC" -ne 0 ] || fail "7: sandbox run reached the end (rc=0): no stop before download?"
+  [ "$RC" -eq 0 ] || fail "7: valid default version failed in the truncated probe (rc=$RC)"
 
-  # 7b. a normal value passes the env checks (and still stops before any download)
+  # 7b. ordinary versions pass; noncanonical and out-of-range MSI versions do not.
   msi_sandbox DIIISPL_VERSION=0.2.4 DIIISPL_CHANNEL=stable
   echo "$OUT" | grep -aqi 'refused' && fail "7b: normal DIIISPL_VERSION/CHANNEL refused"
   [ "$(echo "$OUT" | tr -d '\r' | sed -n 's/^COMPUTED=//p')" = "0.2.4" ] || fail "7b: DIIISPL_VERSION=0.2.4 not handed on"
-  msi_sandbox DIIISPL_VERSION=0.2.4-dev.1 DIIISPL_CHANNEL=DEV
-  echo "$OUT" | grep -aqi 'refused' || fail "7b: version with a suffix should be refused by build-msi.cmd (digits and dots only)"
+  msi_sandbox DIIISPL_VERSION=255.255.65535 DIIISPL_CHANNEL=stable
+  [ "$RC" -eq 0 ] || fail "7b: maximum MSI version rejected (rc=$RC)"
+  for bad in 0.2.4-dev.1 01.2.3 1.02.3 1.2.03 256.0.0 0.256.0 0.0.65536; do
+    msi_sandbox "DIIISPL_VERSION=$bad" DIIISPL_CHANNEL=stable
+    [ "$RC" -ne 0 ] && echo "$OUT" | grep -aq 'Refused: MSI version' ||
+      fail "7b: invalid MSI version '$bad' did not produce the expected refusal"
+  done
 fi
 
 # ---- 8. build-msi.cmd refuses hostile env values before running them ------

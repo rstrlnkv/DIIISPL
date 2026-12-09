@@ -127,7 +127,7 @@ namespace DIIISPL
                 bool skippedEarly = false;
                 foreach (var item in releases)
                 {
-                    Release r = Read(item, channel);
+                    Release r = Read(item);
                     if (r == null) continue;
                     if (Truthy(item, "draft")) continue;
                     // the Stable channel is not offered Dev builds
@@ -170,10 +170,12 @@ namespace DIIISPL
             }
         }
 
-        private static Release Read(Dictionary<string, object> item, string channel)
+        private static Release Read(Dictionary<string, object> item)
         {
             string tag = Field(item, "tag_name");
-            if (ParseVersion(tag) == null) return null;
+            bool prerelease = Truthy(item, "prerelease");
+            string expectedName = VersionText.InstallerName(tag, prerelease);
+            if (expectedName == null) return null;
 
             var r = new Release();
             r.Tag = tag;
@@ -181,7 +183,7 @@ namespace DIIISPL
             r.Title = Field(item, "name");
             r.Notes = Field(item, "body");
             r.Page = Field(item, "html_url");
-            r.Early = Truthy(item, "prerelease");
+            r.Early = prerelease;
 
             object assets;
             if (item.TryGetValue("assets", out assets))
@@ -194,22 +196,16 @@ namespace DIIISPL
                         var asset = a as Dictionary<string, object>;
                         if (asset == null) continue;
                         string name = Field(asset, "name");
-                        if (name == null || !name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)) continue;
-
-                        // Own channel first. Right now a release has a single package, so
-                        // there is nothing to choose from; but if both ever land in one release,
-                        // a stable copy must not silently install
-                        // Dev just because it happened to be first.
-                        bool mine = name.IndexOf("-" + channel + "-", StringComparison.OrdinalIgnoreCase) >= 0;
-                        if (r.FileName != null && !mine) continue;
+                        string url = Field(asset, "browser_download_url");
+                        if (!VersionText.MatchesInstaller(expectedName, name, url)) continue;
 
                         r.FileName = name;
-                        r.FileUrl = Field(asset, "browser_download_url");
-                        if (mine) break;
+                        r.FileUrl = url;
+                        return r;
                     }
                 }
             }
-            return r;
+            return null;
         }
 
         // ------------------------------------------------------------------ download
@@ -256,8 +252,7 @@ namespace DIIISPL
                 // The signature would not let foreign content through anyway, but downloading via file:// from a network
                 // share or in clear text over http is not what we asked for.
                 Uri url;
-                if (!Uri.TryCreate(release.FileUrl, UriKind.Absolute, out url) ||
-                    url.Scheme != Uri.UriSchemeHttps)
+                if (!VersionText.TryHttpsDownload(release.FileUrl, out url))
                 {
                     error = Text.BadDownloadLink;
                     return null;
