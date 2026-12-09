@@ -25,8 +25,10 @@ rem On success endlocal hands the checked values to the rest of the script.
 setlocal EnableDelayedExpansion
 rem On the build server the version comes from the tag, which is the source of truth for a release.
 if defined DIIISPL_VERSION set "VERSION=!DIIISPL_VERSION!"
-(set VERSION) 2>nul | findstr /r /x "VERSION=[0-9][0-9.]*" >nul || (
-  echo Refused: the version must be digits and dots only.
+rem The MSI version is the SemVer core, within Windows Installer numeric limits.
+powershell -NoProfile -Command "if ($env:VERSION -cmatch '\A(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})\z') { if (([int]$Matches[1] -le 255) -and ([int]$Matches[2] -le 255) -and ([int]$Matches[3] -le 65535)) { exit 0 } }; exit 1"
+if errorlevel 1 (
+  echo Refused: MSI version must be X.Y.Z without leading zeros, at most 255.255.65535.
   exit /b 1
 )
 if not defined CHANNEL set "CHANNEL=!DIIISPL_CHANNEL!"
