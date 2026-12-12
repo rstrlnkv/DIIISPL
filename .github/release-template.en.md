@@ -27,7 +27,7 @@ reinstalling, uninstalling included.
 
 What the program does — see the
 [README](https://github.com/rstrlnkv/DIIISPL#readme); how to use it — in the
-[manual](https://github.com/rstrlnkv/DIIISPL/blob/main/MANUAL.md).
+[manual](https://github.com/rstrlnkv/DIIISPL/blob/stable/MANUAL.md).
 
 ## What's next
 
