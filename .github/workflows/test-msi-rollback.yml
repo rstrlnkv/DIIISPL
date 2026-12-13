@@ -1,123 +1,26 @@
-name: Publish the verified DIIISPL 0.4.1 DEV prerelease
+name: Public MSI rollback and retry on two Windows platforms
 on:
   push:
     branches: [ai/diiispl-041-checks]
 permissions: {}
 jobs:
-  publish:
-    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner && github.run_attempt == 1 && github.event.before == '66c8618fbf06c1676e2553d23f247ff0833f662e'
+  upgrade:
+    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner && github.run_attempt == 1 && github.event.before == 'fbf1cf06b14eac9f57abb7632b2822dc012018b3'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+        from: [current, dev, stable, legacy]
+    runs-on: ${{ matrix.os }}
     permissions:
-      contents: write
-    runs-on: windows-2025
-    timeout-minutes: 5
+      contents: read
+    timeout-minutes: 12
     steps:
-      - name: Publish the verified draft as a prerelease and keep Stable latest
-        shell: pwsh
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify the public feed, installer rollback and retry
+        shell: powershell
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $api = 'repos/rstrlnkv/DIIISPL'
-          $tag = 'v0.4.1-dev.1'
-          $sha = '1ac1ea753cacb26baa5a01f56e49609925bb1295'
-          $pkg = 'DIIISPL-0.4.1-dev-x64.msi'
-          $targetDigest = '4ff62f6412bfe7bd95e2510ce15e3d8623a643ff0199915e8d128eb7a953f45a'
-          $releaseId = 480314026
-          $assetId = 874200586
-          $title = 'DIIISPL 0.4.1-dev.1 (DEV)'
-          $prior = '[["v0.4.0-dev.1",480272107,true,"sha256:24c979718c457d7414e071ccab4548657f7e78301eff15e8d87724dde401372a",873996606],["v0.3.1-dev.1",475859301,true,"sha256:6e8e35d5273995773e9ae7e3d0557d340ebd8cd2e5e541c8c11acc4b3bcf20b8",857373976],["v0.3.0",444218674,false,"sha256:7ea28ece9af8131e3daa4d3a8e45a679459d509ac5380910b448c420ac90778e",743629070],["v0.3.0-dev.1",444220916,true,"sha256:3f147def6cf34b9bcb88ecbb7caa5dc5d426b18daf062f3cf1f4a9376ca76bc2",743644664],["v0.2.4-dev.2",443602329,true,"sha256:00dbaa49509bf6b51e3d12c0c4a488067e52d92358a613fdaecc266cb3e5eb2e",741389250],["v0.2.4-dev.1",443541598,true,"sha256:13129c5be78c01c11eac7391888e59b53d51bad2b4aa4f968dfc7e672ca7cef9",741190649],["v0.2.3-dev.1",378124069,true,"sha256:5f108a8b374179ec6be44a6a73b5cb4801258b61f36ac2aef4bf2cf153b0b1a2",532872495],["v0.2.2-dev.1",377476729,true,"sha256:5042e314950cf42d3330df65527a1baadac283cdfd34d655cc186ec7033ae1f2",531476764],["v0.1.4-dev.1",377375312,true,"sha256:082f9fe292f0eba531895a545cc347d41749c519778e447eaa1e2094a44a09b9",531244648],["v0.1.3-dev.1",374476147,true,"sha256:9d332904231a3f9bdcc39f2fcc6e9481a3d194fc7ae042a3dc647f1641c67290",523867713],["v0.1.1",374168157,false,"sha256:d1b07b1c6e76cb018db019a4e5b8e3d05d9683db9490cb70818b50e5f570555a",523218949],["v0.1.0",374033453,false,"sha256:3b7e62ef8054d4764c62a79ad3acaa55849a94b9e85ec23fe6a65a275a049213",522798333]]' | ConvertFrom-Json
-          $expected = @('977733b698a4cac0567dc21655eefa8c66959887 refs/tags/v0.1.0','39dcdbc4857cf4674a5305a127dc836792f36cfe refs/tags/v0.1.1','9b595dc3b7c110dd557616620254d771d7aa875b refs/tags/v0.1.3-dev.1','54d4a3ce66bb16a5daeba397f7e1d1ff9544d0a1 refs/tags/v0.1.4-dev.1','b334f754f9648f7b255420adcf1bbeb0399c5d49 refs/tags/v0.2.2-dev.1','d03b84343828aa9345f485b22b9d0a6e644092eb refs/tags/v0.2.3-dev.1','83812f0c1f4026a0ff706e18da66b425582509e5 refs/tags/v0.2.4-dev.1','77471a9201d7ba7c6901e488a8e20e5e8171f5a1 refs/tags/v0.2.4-dev.2','2abab8dd05b9c7c8ef13f10ccf0e9ec87217383c refs/tags/v0.3.0','c351c842c5b9c770a2d974c30cf400a01e5f7caf refs/tags/v0.3.0-dev.1','179e56b0800fa6232d7d2f85ca499c8f8aebec8e refs/tags/v0.3.1-dev.1','09b9bfab74e2199adbf96899e92b6c1f2bc11563 refs/tags/v0.4.0-dev.1','6b0eb0cdcbefb6458447cbfd6a4cdb2335823f58 refs/heads/dev','1980baa2546240a27c42059c72da63e11db05373 refs/heads/beta','1980baa2546240a27c42059c72da63e11db05373 refs/heads/stable','1ac1ea753cacb26baa5a01f56e49609925bb1295 refs/heads/ai/diiispl-msi-rollback')
-          $actual = @(git ls-remote --refs https://github.com/rstrlnkv/DIIISPL.git 'refs/tags/*' refs/heads/dev refs/heads/beta refs/heads/stable refs/heads/ai/diiispl-msi-rollback | ForEach-Object { $_ -replace '\s+',' ' })
-          if ($LASTEXITCODE) { throw 'Read refs failed' }
-          $expected += "$sha refs/tags/$tag"
-          if (Compare-Object $actual $expected -CaseSensitive) { throw 'Release or source refs changed' }
-          $history = gh api "$api/releases?per_page=100" | ConvertFrom-Json
-          if ($LASTEXITCODE -or $history.Count -ne 13 -or @($history | Where-Object draft).Count -ne 1) { throw 'Release list changed' }
-          foreach ($row in $prior) {
-              $old = @($history | Where-Object tag_name -CEQ $row[0])
-              if ($old.Count -ne 1 -or $old[0].id -ne $row[1] -or $old[0].prerelease -ne $row[2] -or $old[0].draft -or $old[0].assets.Count -ne 1 -or $old[0].assets[0].digest -cne $row[3] -or $old[0].assets[0].id -ne $row[4]) { throw 'Old release mismatch' }
-          }
-          $latest = gh api "$api/releases/latest" --jq .tag_name
-          if ($LASTEXITCODE -or $latest -cne 'v0.3.0') { throw 'Latest changed' }
-          $item = gh api "$api/releases/$releaseId" | ConvertFrom-Json
-          if ($LASTEXITCODE -or $item.id -ne $releaseId -or !$item.draft -or !$item.prerelease -or $item.name -cne $title -or $item.target_commitish -ne $sha -or $item.tag_name -cne $tag -or $item.assets.Count -ne 1 -or $item.assets[0].id -ne $assetId -or $item.assets[0].state -ne 'uploaded' -or $item.assets[0].size -ne 1703936 -or $item.assets[0].name -cne $pkg -or $item.assets[0].digest -cne "sha256:$targetDigest") { throw 'Draft changed' }
-          $guest = gh api "$api/actions/runs/49100536417" --jq '{conclusion,head_sha,run_attempt}' | ConvertFrom-Json
-          if ($LASTEXITCODE -or $guest.conclusion -ne 'success' -or $guest.head_sha -ne '591012736b346f89a3035c6b6c8d67cd1e13de8f' -or $guest.run_attempt -ne 1) { throw 'Windows results missing' }
-          $tested = gh api "$api/git/commits/$sha" --jq .tree.sha
-          if ($LASTEXITCODE -or $tested -ne '0828ab8ab55c4b6df1eed2614cd617d927c2468b') { throw 'Candidate source mismatch' }
-          $local = Join-Path $env:RUNNER_TEMP $pkg
-          gh api --method GET -H 'Accept: application/octet-stream' "$api/releases/assets/$assetId" > $local
-          if ($LASTEXITCODE -or (Get-FileHash $local).Hash -ne $targetDigest -or (Get-Item $local).Length -ne $item.assets[0].size) { throw 'Wrong MSI bytes' }
-          $sig = Get-AuthenticodeSignature -LiteralPath $local
-          if ($sig.SignerCertificate.Thumbprint -ne '103850469089DEECC19D0DD6CE1D4DD3307601FA' -or !$sig.TimeStamperCertificate) { throw 'Wrong installer publisher' }
-          Write-Host "Verified prior releases, tag set, build source, tests, draft and signed bytes $targetDigest"
-          $validator = gh api "$api/actions/runs/49100896914" --jq '{conclusion,head_sha,run_attempt}' | ConvertFrom-Json
-          if ($LASTEXITCODE -or $validator.conclusion -ne 'success' -or $validator.head_sha -ne '66c8618fbf06c1676e2553d23f247ff0833f662e' -or $validator.run_attempt -ne 1) { throw 'Tag validation missing' }
-          $ref = gh api "$api/git/ref/tags/$tag" | ConvertFrom-Json
-          if ($LASTEXITCODE -or $ref.ref -cne "refs/tags/$tag" -or $ref.object.type -cne 'commit' -or $ref.object.sha -ne $sha) { throw 'Tag moved' }
-          $body = @'
-          DIIISPL 0.4.1-dev.1 · предварительный выпуск канала Dev
-
-          ## Что нового
-
-          ### Исправлено
-
-          - Если установщик не может записать файлы при обновлении, Windows восстанавливает прежнюю версию DIIISPL. Профили и настройки сохраняются.
-
-          ## Установка и обновление
-
-          В окне «О программе» выберите Dev, проверьте обновления и подтвердите установку. Также можно скачать [установщик x64](https://github.com/rstrlnkv/DIIISPL/releases/download/v0.4.1-dev.1/DIIISPL-0.4.1-dev-x64.msi).
-
-          Если прежнее обновление до 0.4.0-dev.1 завершилось ошибкой и приложение исчезло, запустите установщик 0.4.1-dev.1 вручную. Сохраните имеющиеся профили и настройки.
-
-          Windows может показать предупреждение о самоподписанном сертификате. [Руководство](https://github.com/rstrlnkv/DIIISPL/blob/stable/MANUAL.ru.md)
-
-          <details>
-          <summary>English</summary>
-
-          DIIISPL 0.4.1-dev.1 · Dev channel prerelease
-
-          ## What's new
-
-          ### Fixed
-
-          - If the installer cannot write files during an update, Windows restores the previous version of DIIISPL. Your profiles and settings stay in place.
-
-          ## Installation and upgrading
-
-          Select Dev in “About”, check for updates and confirm the installation. You can also download the [x64 installer](https://github.com/rstrlnkv/DIIISPL/releases/download/v0.4.1-dev.1/DIIISPL-0.4.1-dev-x64.msi).
-
-          If a failed update to 0.4.0-dev.1 left the app missing, run the 0.4.1-dev.1 installer manually. Keep your existing profiles and settings. See the [user manual](https://github.com/rstrlnkv/DIIISPL/blob/stable/MANUAL.md).
-
-          </details>
-
-          **Assets**
-
-          ```
-          sha256 DIIISPL-0.4.1-dev-x64.msi 4ff62f6412bfe7bd95e2510ce15e3d8623a643ff0199915e8d128eb7a953f45a
-          ```
-
-          **What this build is**
-
-          DEV prerelease for users of 0.4.0-dev.1, build 113 (Build ID #004B113a), built from commit 1ac1ea75, merged as commit 6b0eb0cd. Includes rstrlnkv/DIIISPL#9.
-
-          **Known, not fixed here**
-
-          - Windows may show a trust warning for the self-signed certificate. The app checks the publisher thumbprint `103850469089DEECC19D0DD6CE1D4DD3307601FA`.
-          - Manual installation still allows same-version replacement (WiX ICE61). The app only offers a newer installer version.
-          - Rollback tests covered a file write failure and retry on isolated Windows systems with synthetic profiles. They did not cover power loss, physical monitor switching, HDR or taskbar styling.
-          '@
-          $body = $body.Replace([string][char]13,'')
-          function Get-NotesHash([string]$text) {
-            return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text.Replace([string][char]13,'')))).ToLowerInvariant()
-          }
-          if ($item.body -or (Get-NotesHash $body) -cne 'e295052415ac75105621795e884312ac5a202c826cc3b4750d909b71884f5716') { throw 'Check the release text' }
-          $inputFile = Join-Path $env:RUNNER_TEMP 'publish.json'
-          $request = @{target_commitish=$sha; tag_name=$tag; name=$title; body=$body; draft=$false; prerelease=$true; make_latest='false'}
-          [IO.File]::WriteAllText($inputFile, ($request | ConvertTo-Json -Compress))
-          $live = gh api --method PATCH "$api/releases/$releaseId" --input "$inputFile" | ConvertFrom-Json
-          if ($LASTEXITCODE -or $live.id -ne $releaseId -or $live.draft -or !$live.prerelease -or !$live.published_at -or $live.tag_name -cne $tag -or $live.target_commitish -ne $sha -or $live.assets.Count -ne 1 -or $live.assets[0].id -ne $assetId -or $live.assets[0].digest -cne "sha256:$targetDigest" -or (Get-NotesHash $live.body) -cne 'e295052415ac75105621795e884312ac5a202c826cc3b4750d909b71884f5716') { throw 'Verify publication before proceeding' }
-          $latest = gh api "$api/releases/latest" --jq .tag_name
-          if ($LASTEXITCODE -or $latest -cne 'v0.3.0') { throw 'Restore stable release policy' }
-          Write-Host "RELEASE $($live.html_url) $($live.id) $($live.prerelease) $targetDigest"
-          Write-Host "Latest $latest"
+          DIIISPL_TEST_HOST: ${{ runner.environment }}
+        run: ./tests/installed-rollback.ps1 -From ${{ matrix.from }}

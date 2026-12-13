@@ -120,35 +120,16 @@ if ($Upgrade -or $ReadBack -or $Retry) {
     $stable = $check.Invoke($null, $arguments)
     if ($null -ne $stable -or $arguments[1]) { throw "Stable check failed or offered DEV $($arguments[1])" }
     $channel.SetValue($null, 'dev')
-    # The unsigned release record is a fixture. The installed client receives the exact signed MSI.
     $arguments = [object[]]@('dev',$null)
-    $known = $check.Invoke($null, $arguments)
-    if ($arguments[1] -or ($From -eq 'current' -and $known) -or
-        ($From -ne 'current' -and $known.Tag -cne 'v0.4.0-dev.1')) {
-        throw 'Public DEV baseline changed.'
+    $offer = $check.Invoke($null, $arguments)
+    if ($null -eq $offer -or !$offer.Early -or $offer.Tag -cne "v$target" -or
+        $offer.FileName -cne $targetName -or $arguments[1]) {
+        throw "Unexpected DEV offer $($offer.Tag) $($arguments[1])"
     }
-    Add-Type -AssemblyName System.Web.Extensions
-    $parser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
-    $record = $parser.Serialize(@{
-        tag_name="v$target"; draft=$false; prerelease=$true
-        assets=@(@{name=$targetName; browser_download_url="https://github.com/rstrlnkv/DIIISPL/releases/download/v$target/$targetName"})
-    })
-    $item = $parser.Deserialize($record, [System.Collections.Generic.Dictionary[string,object]])
-    $read = $updater.GetMethod('Read',$flags)
-    $versioning = $app.GetType('DIIISPL.VersionText', $true)
-    if ($read.GetParameters().Length -eq 1) {
-        $offer = $read.Invoke($null,@($item))
-        $newer = $versioning.GetMethod('IsNewer',$flags).Invoke($null,@([string]$offer.Tag,[string]$first))
-    } else {
-        $offer = $read.Invoke($null,@($item,'dev'))
-        $current = $updater.GetProperty('Current',$flags).GetValue($null)
-        $newer = $versioning.GetMethod('IsNewer',$flags).Invoke($null,@($offer.Version,$current))
-    }
-    if (!$newer -or !$offer.Early -or $offer.Tag -cne "v$target" -or $offer.FileName -cne $targetName) {
-        throw 'The installed reader rejected the proposed release metadata.'
-    }
-    Write-Host "Installed updater selected $($offer.Tag) from test metadata on DEV"
-    $path = Join-Path $env:RUNNER_TEMP $targetName
+    Write-Host "Installed updater found $($offer.Tag) only after DEV opt-in"
+    $downloadArgs = [object[]]@($offer,$null)
+    $path = $updater.GetMethod('Download',$flags).Invoke($null,$downloadArgs)
+    if (!$path -or $downloadArgs[1]) { throw "Download failed $($downloadArgs[1])" }
     Assert-Payload $path $targetHash
     if ($updater.GetMethod('SignatureProblem',$flags).Invoke($null,@([string]$path))) { throw 'Signature check failed' }
     if ($From -eq 'current') {
