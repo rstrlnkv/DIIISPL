@@ -1,0 +1,40 @@
+#!/bin/busybox sh
+# Disposable Linux guest only. A disk/serial probe, never a Windows installer.
+set -eu
+/bin/busybox mount -t devtmpfs dev /dev
+exec </dev/console >/dev/console 2>&1
+/bin/busybox mount -t proc proc /proc
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t sysfs sys /sys
+. /modules
+i=0
+while [ ! -b /dev/sr0 ] || [ ! -b /dev/sda ]; do
+    i=$((i + 1))
+    [ "$i" -le 30 ] || exit 1
+    sleep 1
+done
+mount -r -t iso9660 /dev/sr0 /media
+(cd /media && sha256sum -c packages.sha)
+mount -t ext4 /dev/sda /data
+cd /data
+echo "PROBE boot $(cat /proc/sys/kernel/random/boot_id)"
+if [ -e before ]; then
+    test -e pending
+    sha256sum -c /media/data.sha
+    sha256sum Fixture.layout Second.layout settings.ini
+    echo "PROBE recovered $(cat before)"
+    cd /
+    umount /data
+    poweroff -f
+else
+    cp /media/*.layout /media/settings.ini .
+    cat /proc/sys/kernel/random/uuid > before
+    echo in-progress > pending
+    sha256sum -c /media/data.sha
+    sync
+    echo "PROBE cut $(cat before)"
+    # No guest shutdown. The host stops this VM on the serial message.
+    sleep 90
+    exit 1
+fi
