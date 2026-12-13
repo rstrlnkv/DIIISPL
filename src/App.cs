@@ -34,6 +34,9 @@ namespace DIIISPL
         [STAThread]
         private static int Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == UpdateRecovery.Switch)
+                return UpdateRecovery.Resume();
+
             _showMessage = Native.RegisterWindowMessage("DIIISPLShowManager");
 
             if (args.Length > 0 && args[0].TrimStart('-', '/').ToLowerInvariant() != "tray")
