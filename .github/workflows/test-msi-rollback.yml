@@ -1,0 +1,27 @@
+name: Verify Windows Installer rollback
+on:
+  push:
+    branches: [ai/diiispl-041-checks]
+permissions:
+  contents: read
+jobs:
+  source:
+    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 1a7755f2bda2a8b932cc2b32f0f1a2251b865073
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the regression test detects the previous schedule
+        shell: powershell
+        run: |
+          if ((git rev-parse HEAD) -cne '1a7755f2bda2a8b932cc2b32f0f1a2251b865073') { throw 'Unexpected source' }
+          $log = & .\tests\version-check.cmd
+          $log
+          if ($LASTEXITCODE -ne 1 -or $log -cne 'FAIL: Remove the old MSI inside the transaction so a failed upgrade restores it.') {
+            throw 'Unexpected regression result'
+          }
+          Write-Host 'The original MSI schedule fails the new rollback check'
