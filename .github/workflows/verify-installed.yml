@@ -4,14 +4,12 @@ on:
   push:
     branches: [ai/diiispl-msi-verification]
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   upgrade:
-    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner && github.ref == 'refs/heads/ai/diiispl-msi-verification'
-    # GitHub requires push access for unpublished assets. Only the download step receives the token.
-    permissions:
-      contents: write
+    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner
     strategy:
       fail-fast: false
       matrix:
@@ -20,25 +18,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - name: Read and verify the exact candidate
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $path = Join-Path $env:RUNNER_TEMP 'DIIISPL-0.4.0-dev-x64.msi'
-          gh api --method GET -H 'Accept: application/octet-stream' repos/rstrlnkv/DIIISPL/releases/assets/873996606 > $path
-          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $path).Hash -ne '24c979718c457d7414e071ccab4548657f7e78301eff15e8d87724dde401372a') {
-            throw 'The candidate could not be verified.'
-          }
-
-      - name: Verify the test script from the reviewed commit
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Path tests | Out-Null
-          curl.exe -fsS https://raw.githubusercontent.com/rstrlnkv/DIIISPL/a33a613502a715a501b9e5c3df85954f98337e9c/tests/installed-update.ps1 -o tests/installed-update.ps1
-          if ($LASTEXITCODE -or (git hash-object tests/installed-update.ps1) -cne '07d9a76d4dceb2baa1df68a71aa9a958a67931c3') {
-            throw 'Test source verification failed.'
-          }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
       - name: Verify the installed updater, subscription and profile
         shell: powershell

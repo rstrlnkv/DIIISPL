@@ -37,7 +37,6 @@ $targetName = "DIIISPL-$targetMsi-dev-x64.msi"
 $targetHash = '24c979718c457d7414e071ccab4548657f7e78301eff15e8d87724dde401372a'
 $build = '110'
 $id = '004A110b'
-$path = Join-Path $env:RUNNER_TEMP $targetName
 $wi = New-Object -ComObject WindowsInstaller.Installer
 $flags = [Reflection.BindingFlags]'Static,Public,NonPublic'
 
@@ -123,34 +122,16 @@ if ($Upgrade -or $Inspect) {
     $stable = $check.Invoke($null, $arguments)
     if ($null -ne $stable -or $arguments[1]) { throw "Stable check failed or offered DEV $($arguments[1])" }
     $channel.SetValue($null, 'dev')
-    # The unsigned release record is a fixture. The installed client receives the exact signed MSI.
     $arguments = [object[]]@('dev',$null)
-    $known = $check.Invoke($null, $arguments)
-    if ($arguments[1] -or ($From -eq 'dev' -and $known) -or
-        ($From -ne 'dev' -and $known.Tag -cne 'v0.3.1-dev.1')) {
-        throw 'Public DEV baseline changed.'
+    $offer = $check.Invoke($null, $arguments)
+    if ($null -eq $offer -or !$offer.Early -or $offer.Tag -cne "v$target" -or
+        $offer.FileName -cne $targetName -or $arguments[1]) {
+        throw "Unexpected DEV offer $($offer.Tag) $($arguments[1])"
     }
-    Add-Type -AssemblyName System.Web.Extensions
-    $parser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
-    $record = $parser.Serialize(@{
-        tag_name="v$target"; draft=$false; prerelease=$true
-        assets=@(@{name=$targetName; browser_download_url="https://github.com/rstrlnkv/DIIISPL/releases/download/v$target/$targetName"})
-    })
-    $item = $parser.Deserialize($record, [System.Collections.Generic.Dictionary[string,object]])
-    $read = $updater.GetMethod('Read',$flags)
-    $versioning = $app.GetType('DIIISPL.VersionText', $true)
-    if ($read.GetParameters().Length -eq 1) {
-        $offer = $read.Invoke($null,@($item))
-        $newer = $versioning.GetMethod('IsNewer',$flags).Invoke($null,@([string]$offer.Tag,[string]$first))
-    } else {
-        $offer = $read.Invoke($null,@($item,'dev'))
-        $current = $updater.GetProperty('Current',$flags).GetValue($null)
-        $newer = $versioning.GetMethod('IsNewer',$flags).Invoke($null,@($offer.Version,$current))
-    }
-    if (!$newer -or !$offer.Early -or $offer.Tag -cne "v$target" -or $offer.FileName -cne $targetName) {
-        throw 'The installed reader rejected the proposed release metadata.'
-    }
-    Write-Host "Installed updater selected $($offer.Tag) from test metadata on DEV"
+    Write-Host "Installed updater found $($offer.Tag) only after DEV opt-in"
+    $downloadArgs = [object[]]@($offer,$null)
+    $path = $updater.GetMethod('Download',$flags).Invoke($null,$downloadArgs)
+    if (!$path -or $downloadArgs[1]) { throw "Download failed $($downloadArgs[1])" }
     Assert-Payload $path $targetHash
     $invalid = Join-Path $root 'invalid.msi'
     [IO.File]::WriteAllText($invalid,'Invalid installer fixture')
