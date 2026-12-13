@@ -17,12 +17,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: 2045dcd742faf405ed1a6fabd89202eca7a133d1
           fetch-depth: 0
           persist-credentials: false
       - name: Confirm checkout and both channels
         shell: powershell
         run: |
-          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw "Wrong source" }
+          if ((git rev-parse HEAD) -cne '2045dcd742faf405ed1a6fabd89202eca7a133d1') { throw "Wrong source" }
+          if ((git rev-parse 'HEAD^{tree}') -cne '6383aa2050406d6c733089eb3498869cd652e24a') { throw "Wrong tree" }
+          git log -1 --format="%H %T"
           git rev-list --count HEAD
           & .\scripts\build.cmd
           if ($LASTEXITCODE) { throw 'Stable build' }
