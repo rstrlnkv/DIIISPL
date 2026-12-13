@@ -58,7 +58,14 @@ powershell -NoProfile -Command ^
   "$id = $build.GetField('Identifier').GetRawConstantValue();" ^
   "if ($env:DIIISPL_BUILD_PLAN -or $id) {" ^
   "  $plan = Get-Content -Raw -LiteralPath $env:DIIISPL_BUILD_PLAN | ConvertFrom-Json;" ^
-  "  if (!$id -or $plan.status -cne 'reserved' -or $plan.version -cne $env:VERSION -or $plan.channel -ne $env:CHANNEL) { exit 1 };" ^
+  "  if (!$id -or $plan.status -cne 'reserved' -or $plan.version -cne $env:VERSION -or $plan.channel -cne $build.GetField('DistributionChannel').GetRawConstantValue()) { exit 1 };" ^
+  "  if ($plan.project -cne 'diiispl' -or $plan.platformCheck -cne 'msi' -or $plan.sourceVersion -cne $env:VERSION) { exit 1 };" ^
+  "  if ($plan.family -cne $exe.GetType('DIIISPL.VersionText', $true).GetField('MsiFamily').GetRawConstantValue()) { exit 1 };" ^
+  "  if ($env:GIT_DIR -or $env:GIT_WORK_TREE -or $env:GIT_COMMON_DIR -or $env:GIT_INDEX_FILE) { exit 1 };" ^
+  "  $prefix = git --no-replace-objects -C $env:ROOT rev-parse --show-prefix; if ($LASTEXITCODE -or $prefix) { exit 1 };" ^
+  "  $head = git --no-replace-objects -C $env:ROOT rev-parse --verify HEAD; if ($LASTEXITCODE -or $head -cne $plan.source) { exit 1 };" ^
+  "  git --no-replace-objects -C $env:ROOT diff --quiet HEAD --; if ($LASTEXITCODE) { exit 1 };" ^
+  "  if ($plan.source -cne $build.GetField('DistributionSource').GetRawConstantValue() -or $plan.request -cne $build.GetField('DistributionRequest').GetRawConstantValue()) { exit 1 };" ^
   "  if ($plan.buildIdentifier -cne $id -or [string]$plan.buildNumber -cne $build.GetField('Number').GetRawConstantValue()) { exit 1 }" ^
   "}"
 if errorlevel 1 (
@@ -85,14 +92,17 @@ rem release failed here. We download it ourselves if it is missing.
 set NUGET=%ROOT%\native\nuget.exe
 if not exist "%NUGET%" (
   echo === nuget.exe ===
-  powershell -NoProfile -Command "Invoke-WebRequest https://dist.nuget.org/win-x86-commandline/latest/nuget.exe -OutFile '%NUGET%' -UseBasicParsing" || exit /b 1
+  powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; $tmp = $env:NUGET + '.' + [Guid]::NewGuid().ToString('N'); try { Invoke-WebRequest https://dist.nuget.org/win-x86-commandline/latest/nuget.exe -OutFile $tmp -UseBasicParsing; [IO.File]::Move($tmp, $env:NUGET) } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force } }" || exit /b 1
 )
+powershell -NoProfile -NonInteractive -File "%ROOT%\native\verify-tools.ps1" -NuGet "%NUGET%" || exit /b 1
 
 set WIX=%HERE%wix\wix\tools
 if not exist "%WIX%\candle.exe" (
   echo === WiX toolset ===
   "%NUGET%" install WiX -Version 3.14.1 -OutputDirectory "%HERE%wix" -NonInteractive -ExcludeVersion || exit /b 1
 )
+
+powershell -NoProfile -NonInteractive -File "%ROOT%\native\verify-tools.ps1" -NuGet "%NUGET%" -Wix "%WIX%" || exit /b 1
 
 rem Binaries are laid out as copies and signed there. Signing them in place is
 rem not possible: the styling library is loaded into Explorer, and the program

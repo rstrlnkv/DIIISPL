@@ -44,6 +44,13 @@ namespace DIIISPL
                 plan.GitCount != count || plan.BuildNumber < count || count < 1)
                 throw new InvalidDataException("Reservation disagrees with source, family or build number.");
 
+            if (!System.Text.RegularExpressions.Regex.IsMatch(source ?? "", @"\A[a-f0-9]{40}\z") ||
+                plan.Iteration < 1 || (channel == "stable" && plan.Iteration != 1) ||
+                String.IsNullOrEmpty(plan.Request) || plan.Request.Length > 100 ||
+                !System.Text.RegularExpressions.Regex.IsMatch(plan.Request, @"\Abid1-" +
+                    plan.Iteration.ToString(CultureInfo.InvariantCulture) + @"-[A-Za-z0-9._-]+\z"))
+                throw new InvalidDataException("Reservation disagrees with source or iteration.");
+
             bool dev = channel == "dev";
             if ((!dev && channel != "stable") || plan.Channel != channel.ToUpperInvariant() ||
                 (dev ? plan.Stage != "DEV" : plan.Stage != "STABLE" && plan.Stage != "RC") ||
@@ -69,20 +76,24 @@ namespace DIIISPL
                 string channel = args[0];
                 long count = long.Parse(args[1], CultureInfo.InvariantCulture);
                 long number = count;
-                string id = "";
+                string id = "", source = "", request = "";
                 string path = Environment.GetEnvironmentVariable("DIIISPL_BUILD_PLAN");
                 if (!string.IsNullOrEmpty(path))
                 {
                     var plan = ReadReservation(File.ReadAllText(path), channel, full, args[2], count);
                     number = plan.BuildNumber;
                     id = plan.BuildIdentifier;
+                    source = plan.Source;
+                    request = plan.Request;
                 }
 
                 File.WriteAllText(args[3], string.Format(CultureInfo.InvariantCulture,
                     "// Created by build.cmd. Do not edit.\r\nnamespace DIIISPL {{ internal static class BuildInfo {{\r\n" +
                     "    public const string BaseVersion = \"{0}\";\r\n    public const string Channel = \"{1}\";\r\n" +
-                    "    public const string Number = \"{2}\";\r\n    public const string Identifier = \"{3}\";\r\n}} }}\r\n",
-                    version, channel, number, id));
+                    "    public const string Number = \"{2}\";\r\n    public const string Identifier = \"{3}\";\r\n" +
+                    "    public const string DistributionId = Identifier, DistributionChannel = \"{4}\";\r\n" +
+                    "    public const string DistributionSource = \"{5}\", DistributionRequest = \"{6}\";\r\n}} }}\r\n",
+                    version, channel, number, id, channel.ToUpperInvariant(), source, request));
                 return 0;
             }
             catch (Exception ex) { Console.Error.WriteLine("Build refused: " + ex.Message); return 1; }
@@ -99,6 +110,8 @@ namespace DIIISPL
             public string Version { get; set; }
             public string Channel { get; set; }
             public string Stage { get; set; }
+            public int Iteration { get; set; }
+            public string Request { get; set; }
             public long GitCount { get; set; }
             public long BuildNumber { get; set; }
             public long? Revision { get; set; }

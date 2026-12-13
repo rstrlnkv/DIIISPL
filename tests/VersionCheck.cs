@@ -99,6 +99,7 @@ namespace DIIISPL
             var plan = new Dictionary<string, object> {
                 { "status", "reserved" }, { "project", "diiispl" }, { "platformCheck", "msi" },
                 { "source", source }, { "family", VersionText.MsiFamily }, { "version", "0.3.1" },
+                { "iteration", 1 }, { "request", "bid1-1-test" },
                 { "sourceVersion", "0.3.1" }, { "gitCount", 100 }, { "buildNumber", 2457 },
                 { "channel", "DEV" }, { "stage", "DEV" }, { "revision", 3 }, { "buildIdentifier", "003B2457c" }
             };
@@ -110,6 +111,7 @@ namespace DIIISPL
             foreach (var bad in new Dictionary<string, object> {
                 { "status", "preview" }, { "source", new string('b', 40) }, { "family", "other" },
                 { "channel", "BETA" }, { "stage", "RC" }, { "version", "0.3.2" }, { "gitCount", 99 },
+                { "iteration", 2 }, { "request", "bid1-1-unsafe!" },
                 { "buildIdentifier", "003B2457a" }, { "revision", 0 } })
             {
                 object keep = plan[bad.Key];

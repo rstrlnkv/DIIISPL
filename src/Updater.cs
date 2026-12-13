@@ -156,7 +156,11 @@ namespace DIIISPL
                 {
                     Release r = Read(item as Dictionary<string, object>);
                     if (r == null) continue;
-                    if (r.Early && channel != Settings.Dev) { skippedEarly = true; continue; }
+                    if (!WindowsDelivery.ReleasePolicy.AllowsMsi(r.Tag, r.Early, channel == Settings.Dev, false))
+                    {
+                        if (r.Early) skippedEarly = true;
+                        continue;
+                    }
                     if (best == null || VersionText.IsNewer(r.Tag, best.Tag)) best = r;
                 }
                 if (releases.Length < PageSize) break;
@@ -504,8 +508,7 @@ namespace DIIISPL
                 string family = ReadValue(database, "SELECT Value FROM Property WHERE Property = 'UpgradeCode'");
                 string version = ReadValue(database, "SELECT Value FROM Property WHERE Property = 'ProductVersion'");
                 Version expected = VersionText.MsiVersion(release.Tag);
-                if (!string.Equals(family, UpgradeCode, StringComparison.OrdinalIgnoreCase) ||
-                    expected == null || version != expected.ToString() ||
+                if (!WindowsDelivery.ReleasePolicy.MatchesMsi(expected, version, family, UpgradeCode) ||
                     ReadValue(database, "SELECT File FROM File WHERE File = 'DIIISPL.exe'") == null) return false;
                 bool dev = ReadValue(database, "SELECT File FROM File WHERE File = 'DIIISPL.ExplorerTAP.dll'") != null;
                 return dev == release.Early;
