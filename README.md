@@ -58,7 +58,11 @@ How to use every feature: [MANUAL.md](MANUAL.md).
 
 ## Build from source
 
-The program is built with one command, `scripts\build.cmd`; it needs the C# compiler of .NET Framework that Windows 11 has by default, and git with a full clone of the repository: the build number is the commit count, so `scripts\build.cmd` refuses to build outside a complete clone (a shallow clone, no git, `GIT_DIR` set). `scripts\build.cmd dev` builds the Dev channel.
+Run `scripts\build.cmd` for Stable or `scripts\build.cmd dev` for Dev. The build needs the .NET Framework C# compiler included in Windows 11 and a full Git clone. An explicit argument overrides `DIIISPL_CHANNEL`. A local build shows the Git commit count.
+
+For distribution, `DIIISPL_BUILD_PLAN` points to the JSON result of a verified reservation for the exact source commit and channel. The build checks that input and embeds the reserved number and display ID. The installer uses only the numeric version from the source.
+
+Run `tests\version-check.cmd`, `tests\updater-check.cmd` and `.\tests\about-check.ps1` in PowerShell for offline checks. Add `-ShowDialog` to the last command to open and close the test windows.
 
 How a layout is really applied, why the taskbar has to be styled from inside Explorer, what the installer, the icon and the release are built with, what the automatic test covers and how the repository is arranged are in [INTERNALS.md](INTERNALS.md); a short map of the code is in [ARCHITECTURE.md](ARCHITECTURE.md). Vulnerabilities are reported as described in [SECURITY.md](SECURITY.md).
 

@@ -2,8 +2,8 @@
 // Copyright (C) 2026 r.strlnkv
 // Free software under the GNU General Public License v3 or later; see LICENSE.
 
-// Text-only checks, run through tests\version-check.cmd:
-//  1. src\AssemblyInfo.cs has exactly one AssemblyInformationalVersion, x.y.z or x.y.z-dev.N.
+// Offline checks, run through tests\version-check.cmd:
+//  1. src\AssemblyInfo.cs declares one release version, with a matching MSI base.
 //  2. Its x.y.z equals AssemblyVersion and AssemblyFileVersion (the rule release.yml applies).
 //  3. The About/Licenses string keys exist in both languages of src\Lang.cs.
 //  4. LICENSE and licenses\*.txt exist and hold the expected licence text.
@@ -15,6 +15,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
 
 namespace DIIISPL
 {
@@ -43,6 +44,8 @@ namespace DIIISPL
                 root = Directory.GetCurrentDirectory();
 
             Version(root);
+            BuildIds();
+            Reservations();
             Strings(root);
             Licences(root);
             Mentions(root);
@@ -56,19 +59,62 @@ namespace DIIISPL
         private static void Version(string root)
         {
             string asm = Read(root, Path.Combine("src", "AssemblyInfo.cs"));
+            string installer = Read(root, Path.Combine("installer", "DIIISPL.wxs"));
+            Check(installer.Contains("UpgradeCode=\"" + VersionText.MsiFamily + "\""), "Different MSI family");
             MatchCollection info = Regex.Matches(asm, @"AssemblyInformationalVersion\(""([^""]*)""\)");
             Check(info.Count == 1, "AssemblyInfo.cs must have exactly one AssemblyInformationalVersion");
             if (info.Count != 1) return;
             string full = info[0].Groups[1].Value;
-            Match m = Regex.Match(full, @"^(\d+\.\d+\.\d+)(-dev\.\d+)?$");
-            Check(m.Success, "AssemblyInformationalVersion '" + full + "' is not x.y.z or x.y.z-dev.N");
-            if (!m.Success) return;
+            Version product = VersionText.MsiVersion(full);
+            Check(product != null && !full.StartsWith("v") && !full.Contains("+") && !full.Contains("-beta."),
+                "Invalid or unsupported source version " + full);
+            if (product == null) return;
             foreach (string attr in new[] { "AssemblyVersion", "AssemblyFileVersion" })
             {
                 Match a = Regex.Match(asm, attr + @"\(""(\d+\.\d+\.\d+)\.\d+""\)");
-                Check(a.Success && a.Groups[1].Value == m.Groups[1].Value,
-                    attr + " does not start with " + m.Groups[1].Value);
+                Check(a.Success && a.Groups[1].Value == product.ToString(),
+                    attr + " does not start with " + product);
             }
+        }
+
+        private static void BuildIds()
+        {
+            Check(BuildMetadata.Identifier(new Version(0, 3, 1), 2457, 3) == "003B2457c", "Leading zeroes");
+            Check(BuildMetadata.Identifier(new Version(1, 3, 1), 2457, 3) == "103B2457c", "Revision");
+            Check(BuildMetadata.Identifier(new Version(1, 100, 0), 901, 0) == "1M100A901", "Large minor, no revision");
+            Check(BuildMetadata.Identifier(new Version(11, 0, 25), 901, 26) == "1100Z901z", "Last single letters");
+            Check(BuildMetadata.Identifier(new Version(0, 99, 26), 901, 27) == "099AA901aa", "Letter rollover");
+        }
+
+        private static void Reservations()
+        {
+            var json = new JavaScriptSerializer();
+            string source = new string('a', 40);
+            var plan = new Dictionary<string, object> {
+                { "status", "reserved" }, { "project", "diiispl" }, { "platformCheck", "msi" },
+                { "source", source }, { "family", VersionText.MsiFamily }, { "version", "0.3.1" },
+                { "sourceVersion", "0.3.1" }, { "gitCount", 100 }, { "buildNumber", 2457 },
+                { "channel", "DEV" }, { "stage", "DEV" }, { "revision", 3 }, { "buildIdentifier", "003B2457c" }
+            };
+            Func<bool> accepts = delegate {
+                try { BuildMetadata.ReadReservation(json.Serialize(plan), "dev", "0.3.1-dev.1", source, 100); return true; }
+                catch (InvalidDataException) { return false; }
+            };
+            Check(accepts(), "Reserved revision independent of tag ordinal");
+            foreach (var bad in new Dictionary<string, object> {
+                { "status", "preview" }, { "source", new string('b', 40) }, { "family", "other" },
+                { "channel", "BETA" }, { "stage", "RC" }, { "version", "0.3.2" }, { "gitCount", 99 },
+                { "buildIdentifier", "003B2457a" }, { "revision", 0 } })
+            {
+                object keep = plan[bad.Key];
+                plan[bad.Key] = bad.Value;
+                Check(!accepts(), "Accepted wrong reservation " + bad.Key);
+                plan[bad.Key] = keep;
+            }
+            plan["channel"] = "STABLE"; plan["stage"] = "RC";
+            plan["revision"] = 0; plan["buildIdentifier"] = "003B2457";
+            var rc = BuildMetadata.ReadReservation(json.Serialize(plan), "stable", "0.3.1", source, 100);
+            Check(rc.BuildNumber == 2457 && rc.BuildIdentifier == "003B2457", "RC retains Stable identity");
         }
 
         private static void Strings(string root)
@@ -79,7 +125,8 @@ namespace DIIISPL
             if (ru <= 0) return;
             string[] parts = { lang.Substring(0, ru), lang.Substring(ru) };
             string[] names = { "En()", "Ru()" };
-            foreach (string key in new[] { "about.licenses", "licenses.title",
+            foreach (string key in new[] { "about.licenses", "about.version", "about.build", "upd.mismatch",
+                "about.badgeDev", "about.badgeBeta", "about.channelStable", "about.channelDev", "licenses.title",
                 "licenses.note", "licenses.missing", "licenses.sameGpl",
                 "licenses.translucentHolder", "licenses.gplOnly" })
                 for (int i = 0; i < 2; i++)

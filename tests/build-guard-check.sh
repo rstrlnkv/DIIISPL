@@ -12,8 +12,10 @@
 # Never runs tests/run-tests.cmd. The exe from the normal build is kept.
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE   # a hook or IDE task must not point the test at the real repository
+unset DIIISPL_SIGN_THUMBPRINT DIIISPL_BUILD_PLAN DIIISPL_VERSION DIIISPL_CHANNEL
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+[ ! -e "$ROOT/installer/sign.thumbprint" ] || { echo "Use a checkout without signing configured"; exit 1; }
 FAILS=0
 fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 
@@ -48,6 +50,8 @@ EXPECT=$(git -C "$ROOT" rev-list --count HEAD)
 GOT=$(grep -a -o 'Number = "[^"]*"' "$ROOT/src/BuildInfo.g.cs" 2>/dev/null | sed 's/.*"\(.*\)"/\1/')
 [ "$RC" -eq 0 ] || fail "1: normal build rc=$RC, expected 0"
 [ -n "$GOT" ] && [ "$GOT" = "$EXPECT" ] || fail "1: BuildInfo number '$GOT' != git rev-list --count HEAD '$EXPECT'"
+grep -aq 'Identifier = ""' "$ROOT/src/BuildInfo.g.cs" || fail "1: local Git count assigned a distribution ID"
+grep -aq 'Channel = "stable"' "$ROOT/src/BuildInfo.g.cs" || fail "1: local default must be Stable"
 
 # ---- 2. shallow clone ------------------------------------------------------
 S="$T/sclone"
@@ -167,16 +171,35 @@ fi
 # ---- 8. build-msi.cmd refuses hostile env values before running them ------
 # Refusal comes before any download (nuget/WiX); a value that gets through would
 # print PWNED. Values: command separator, and a double quote.
-msi_env() {
-  OUT=$(cd "$ROOT" && env "$1" cmd //c ".\\installer\\build-msi.cmd" 2>&1 </dev/null)
-  RC=$?
-}
 for assign in 'DIIISPL_VERSION=1 & echo PWNED' 'DIIISPL_CHANNEL=dev & echo PWNED' 'DIIISPL_VERSION=1"x' 'DIIISPL_CHANNEL=dev"x'; do
-  msi_env "$assign"
+  msi_sandbox "$assign"
   [ "$RC" -ne 0 ] || fail "8: build-msi.cmd accepted $assign (rc=0)"
   echo "$OUT" | grep -aq 'PWNED' && fail "8: build-msi.cmd ran the command inside $assign"
   echo "$OUT" | grep -aqi 'refused' || fail "8: build-msi.cmd did not refuse $assign"
 done
+
+# Test the EXE preflight in a copy ending before any packaging or signing.
+awk '/^rem These four/ {print "exit /b 0"; exit} {print}' "$MSI" > "$M/installer/build-msi.cmd"
+if grep -aq '^exit /b 0' "$M/installer/build-msi.cmd" && ! grep -qi 'nuget' "$M/installer/build-msi.cmd"; then
+  cp "$ROOT/DIIISPL.exe" "$ROOT/.channel" "$M/" || fail "9: missing local Stable build"
+  msi_sandbox
+  [ "$RC" -eq 0 ] || fail "9: matching EXE rejected: $OUT"
+  msi_sandbox DIIISPL_VERSION=1.2.3
+  [ "$RC" -ne 0 ] || fail "9: accepted ProductVersion different from EXE"
+  echo dev > "$M/.channel"
+  msi_sandbox DIIISPL_CHANNEL=dev
+  [ "$RC" -ne 0 ] || fail "9: stale marker relabeled Stable EXE as Dev"
+else
+  fail "9: preflight copy was not truncated"
+fi
+
+for channel in beta unknown; do
+  run_build "$ROOT" "DIIISPL_CHANNEL=$channel"
+  [ "$RC" -ne 0 ] || fail "10: unsupported $channel silently built a different channel"
+done
+echo '{"status":"preview"}' > "$T/preview.json"
+run_build "$ROOT" "DIIISPL_BUILD_PLAN=$(cygpath -w "$T/preview.json")"
+[ "$RC" -ne 0 ] || fail "10: unreserved build returned success"
 
 # ---------------------------------------------------------------------------
 if [ "$FAILS" -ne 0 ]; then

@@ -18,12 +18,13 @@ if not defined VERSION (
   echo Cannot read AssemblyVersion from AssemblyInfo.cs.
   exit /b 1
 )
-set CHANNEL=%1
+set "SOURCEVERSION=%VERSION%"
+set "CHANNEL=%~1"
 rem Values from the environment are read with delayed expansion and checked before
 rem they are ever expanded with percent signs: "set X=%VAR%" would run a "&" in VAR.
 rem On success endlocal hands the checked values to the rest of the script.
 setlocal EnableDelayedExpansion
-rem On the build server the version comes from the tag, which is the source of truth for a release.
+rem A version supplied by the release runner must agree with the source and EXE.
 if defined DIIISPL_VERSION set "VERSION=!DIIISPL_VERSION!"
 rem The MSI version is the SemVer core, within Windows Installer numeric limits.
 powershell -NoProfile -Command "if ($env:VERSION -cmatch '\A(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})\z') { if (([int]$Matches[1] -le 255) -and ([int]$Matches[2] -le 255) -and ([int]$Matches[3] -le 65535)) { exit 0 } }; exit 1"
@@ -45,21 +46,23 @@ if not exist "%ROOT%\DIIISPL.exe" (
   exit /b 1
 )
 
-rem The program channel and the package channel must match. This used to be taken
-rem on trust: build.cmd dev, then out of habit build-msi.cmd with no argument,
-rem and a "stable" package came out with a Dev program. The window shows the DEV badge and the
-rem taskbar settings section, but the styling library is not in the package: the section
-rem does not work, and there is nothing to explain it to the user. It was built silently, to the end.
-set BUILTCHANNEL=
-if exist "%ROOT%\.channel" set /p BUILTCHANNEL=<"%ROOT%\.channel"
-for /f "tokens=* delims= " %%C in ("%BUILTCHANNEL%") do set BUILTCHANNEL=%%C
-if not defined BUILTCHANNEL (
-  echo Cannot tell which channel the program was built with. Rebuild: scripts\build.cmd %CHANNEL%
-  exit /b 1
-)
-if /i not "%BUILTCHANNEL%"=="%CHANNEL%" (
-  echo The program was built with channel %BUILTCHANNEL%, but the package was requested with channel %CHANNEL%.
-  echo Rebuild the program: scripts\build.cmd %CHANNEL%
+rem A copied or stale .channel must not relabel an EXE. Read constants without
+rem executing it. ProductVersion uses only the first three numeric components.
+powershell -NoProfile -Command ^
+  "$ErrorActionPreference = 'Stop';" ^
+  "$exe = [Reflection.Assembly]::ReflectionOnlyLoadFrom((Join-Path $env:ROOT 'DIIISPL.exe'));" ^
+  "$build = $exe.GetType('DIIISPL.BuildInfo', $true);" ^
+  "$marker = [IO.File]::ReadAllText((Join-Path $env:ROOT '.channel')).Trim();" ^
+  "if ($marker -ne $env:CHANNEL -or $build.GetField('Channel').GetRawConstantValue() -cne $env:CHANNEL) { exit 1 };" ^
+  "if ($exe.GetName().Version.ToString(3) -cne $env:VERSION -or $env:VERSION -cne $env:SOURCEVERSION) { exit 1 };" ^
+  "$id = $build.GetField('Identifier').GetRawConstantValue();" ^
+  "if ($env:DIIISPL_BUILD_PLAN -or $id) {" ^
+  "  $plan = Get-Content -Raw -LiteralPath $env:DIIISPL_BUILD_PLAN | ConvertFrom-Json;" ^
+  "  if (!$id -or $plan.status -cne 'reserved' -or $plan.version -cne $env:VERSION -or $plan.channel -ne $env:CHANNEL) { exit 1 };" ^
+  "  if ($plan.buildIdentifier -cne $id -or [string]$plan.buildNumber -cne $build.GetField('Number').GetRawConstantValue()) { exit 1 }" ^
+  "}"
+if errorlevel 1 (
+  echo Refused: the EXE, source and requested package must agree. Rebuild: scripts\build.cmd %CHANNEL%
   exit /b 1
 )
 rem These four cannot be built; they simply sit in the repository. The earlier advice

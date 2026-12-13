@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- About shows the installed version and build ID. Only prerelease builds have a badge, regardless of the selected update channel.
+- Updates require a newer installer version. The app checks the signed package against the release and the installed product before starting it.
+
 ## [0.3.1-dev.1] - 2026-12-09
 
 ### Fixed

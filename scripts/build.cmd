@@ -19,9 +19,15 @@ if not exist "%NETDIR%\csc.exe" (
 )
 set WPF=%NETDIR%\WPF
 
-set CHANNEL=%1
-if not defined CHANNEL set CHANNEL=%DIIISPL_CHANNEL%
-if /i "%CHANNEL%"=="dev" (set CHANNEL=dev) else (set CHANNEL=stable)
+set "CHANNEL=%~1"
+setlocal EnableDelayedExpansion
+if not defined CHANNEL set "CHANNEL=!DIIISPL_CHANNEL!"
+if not defined CHANNEL set "CHANNEL=stable"
+if /i "!CHANNEL!"=="dev" (set "CHANNEL=dev") else if /i "!CHANNEL!"=="stable" (set "CHANNEL=stable") else (
+  echo Build refused: the channel must be dev or stable.
+  exit /b 1
+)
+endlocal & set "CHANNEL=%CHANNEL%"
 if "%CHANNEL%"=="dev" (
   set DEFINE=/define:DEV
   set TASKBAR="%ROOT%\src\ExplorerTap.cs" "%ROOT%\src\TaskbarSettings.cs" "%ROOT%\src\TaskbarWatcher.cs" "%ROOT%\src\TaskbarWindow.cs"
@@ -34,18 +40,15 @@ if "%CHANNEL%"=="dev" (
   set DEVRES=/resource:"%ROOT%\LICENSE",licenses.gpl3 /resource:"%ROOT%\licenses\detours.txt",licenses.detours /resource:"%ROOT%\licenses\wil.txt",licenses.wil /resource:"%ROOT%\licenses\cppwinrt.txt",licenses.cppwinrt
   echo === Dev build: with taskbar ===
 ) else (
-  set DEFINE=
+  set DEFINE=/define:STABLE
   set TASKBAR=
   set DEVSRC=
   set DEVRES=
   echo === Stable build: without taskbar ===
 )
 
-rem The build number is the commit count. It grows on its own, needs no manual
-rem upkeep and cannot drift from the version: the version says "what it is", the number "which one in order".
-rem The file is created on every build and is not committed to the repository.
-rem
-rem The number must be exact (Core standards/versioning.md rules 1-3), so every case
+rem The Git count is the local number and a lower bound for a reserved build.
+rem The number must be exact, so every case
 rem where git cannot count this project's own full history stops the build here,
 rem before BuildInfo.g.cs is written or anything is compiled. There is no fallback number.
 if defined GIT_DIR (
@@ -103,15 +106,36 @@ echo %BUILD%| findstr /r /x "[0-9][0-9]*" >nul || (
   echo Build refused: git rev-list --count HEAD did not give a number, the repository has no commits.
   exit /b 1
 )
-> "%ROOT%\src\BuildInfo.g.cs" echo // Created by build.cmd on every build. No need to edit.
->> "%ROOT%\src\BuildInfo.g.cs" echo namespace DIIISPL { internal static class BuildInfo { public const string Number = "%BUILD%"; } }
+set SOURCE=
+for /f "delims=" %%I in ('%GITC% rev-parse --verify HEAD 2^>nul') do set SOURCE=%%I
+if not defined SOURCE exit /b 1
+if not defined DIIISPL_BUILD_PLAN goto metadata
+rem A branch alone never selects a distribution channel. A detached checkout
+rem must match the exact commit in the reservation too.
+%GITC% rev-parse --abbrev-ref HEAD | findstr /l /x /c:"%CHANNEL%" /c:"HEAD" >nul
+if errorlevel 1 (
+  echo Build refused: branch does not match the reserved channel.
+  exit /b 1
+)
+%GITC% diff --quiet "%SOURCE%" --
+if errorlevel 1 (
+  echo Build refused: the reserved source has local changes.
+  exit /b 1
+)
+:metadata
+set META=%ROOT%\scripts\BuildMetadata.exe
+"%NETDIR%\csc.exe" /nologo /target:exe /codepage:65001 /out:"%META%" /r:System.Web.Extensions.dll ^
+  "%ROOT%\src\AssemblyInfo.cs" "%ROOT%\src\VersionText.cs" "%ROOT%\scripts\BuildMetadata.cs"
+if errorlevel 1 exit /b 1
+"%META%" "%CHANNEL%" "%BUILD%" "%SOURCE%" "%ROOT%\src\BuildInfo.g.cs"
+if errorlevel 1 exit /b 1
 
 "%NETDIR%\csc.exe" /nologo /target:winexe /optimize+ /platform:anycpu /codepage:65001 %DEFINE% ^
   /out:"%ROOT%\DIIISPL.exe" ^
   /win32icon:"%ROOT%\src\DIIISPL.ico" ^
   /resource:"%ROOT%\CHANGELOG.ru.md",changelog.ru /resource:"%ROOT%\CHANGELOG.md",changelog.en %DEVRES% ^
   /r:System.dll /r:System.Core.dll /r:System.Xml.dll ^
-  /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll ^
+  /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:Microsoft.CSharp.dll ^
   /r:"%NETDIR%\System.Xaml.dll" ^
   /r:"%WPF%\WindowsBase.dll" /r:"%WPF%\PresentationCore.dll" /r:"%WPF%\PresentationFramework.dll" ^
   "%ROOT%\src\AssemblyInfo.cs" "%ROOT%\src\BuildInfo.g.cs" "%ROOT%\src\Lang.cs" "%ROOT%\src\LangFile.cs" "%ROOT%\src\Text.cs" "%ROOT%\src\Native.cs" "%ROOT%\src\Edid.cs" "%ROOT%\src\Monitors.cs" "%ROOT%\src\Layout.cs" "%ROOT%\src\Applier.cs" "%ROOT%\src\AutoSwitch.cs" "%ROOT%\src\Changelog.cs" "%ROOT%\src\VersionText.cs" ^

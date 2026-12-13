@@ -2,14 +2,23 @@
 // Copyright (C) 2026 r.strlnkv
 // Free software under the GNU General Public License v3 or later; see LICENSE.
 
-// Checks the version text logic of the updater (VersionText.cs): Parse, IsNewer and Display.
+// Check release selection, ordering and package metadata without downloading or installing.
 // Run through tests\updater-check.cmd.
 
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
 
 namespace DIIISPL
 {
+    // No application settings or language files from a real user.
+    internal static class Store
+    {
+        public static string DataDir { get { throw new InvalidOperationException(); } }
+    }
+
     internal static class UpdaterCheck
     {
         private static readonly List<string> Failures = new List<string>();
@@ -38,8 +47,98 @@ namespace DIIISPL
             Check(got == expected, "Display(" + (raw ?? "null") + ") = " + (got ?? "null") + ", expected " + (expected ?? "null"));
         }
 
+        private static object Release(string tag, bool? early, string file, bool draft = false)
+        {
+            return new { tag_name = tag, prerelease = early, draft = draft, name = "Unrelated title",
+                assets = new[] { new { name = file, browser_download_url = "https://example.invalid/" + file } } };
+        }
+
+        private static void Offer(string feed, string current, string expected, params object[] releases)
+        {
+            string error;
+            var result = Updater.SelectRelease(feed, current, VersionText.MsiVersion(current),
+                page => new JavaScriptSerializer().Serialize(releases), out error);
+            Check((result == null ? null : result.Tag) == expected,
+                "Feed " + feed + " from " + current + " expected " + expected + ", got " +
+                (result == null ? error : result.Tag));
+        }
+
+        private static void Feeds()
+        {
+            const string bridge = "v0.3.1-dev.1";
+            const string dev = "DIIISPL-0.3.1-dev-x64.msi";
+            const string stable = "DIIISPL-0.3.1-stable-x64.msi";
+            object legacy = Release(bridge, true, dev);
+            object finished = Release("v0.3.1", false, stable);
+            object alpha = Release("v0.3.2-alpha.1", true, "DIIISPL-0.3.2-dev-x64.msi");
+            Offer("dev", "0.3.0-dev.1", bridge, legacy);
+            Offer("stable", "0.3.0-dev.1", null, legacy);
+            Offer("dev", "0.3.1-dev.1", null, legacy, finished);
+            Offer("dev", "0.3.0", "v0.3.2-alpha.1", legacy, alpha, finished);
+            Offer("stable", "0.3.0", "v0.3.1", alpha, legacy, finished);
+            Offer("dev", "0.3.0-dev.1", "v0.3.1", finished);
+            Offer("stable", "0.3.1-beta.1", null, finished);
+            Offer("stable", "0.3.0-beta.1", "v0.3.1", finished);
+            Offer("dev", "0.3.0", null, Release("v0.3.1-beta.1", true, dev));
+            Offer("dev", "0.3.0", bridge, null, "not a release", legacy,
+                Release("v0.4.0", false, "DIIISPL-0.4.0-stable-x64.msi", true),
+                Release("v0.5.0", false, dev), Release("v0.6.0-dev.1", false, stable));
+            Offer("stable", "0.3.0", null, Release("v0.3.1", null, stable));
+            Offer("dev", "0.3.0", null);
+
+            var first = new object[20];
+            for (int i = 0; i < first.Length; i++) first[i] = alpha;
+            string error;
+            var found = Updater.SelectRelease("stable", "0.3.0", new Version(0, 3, 0),
+                page => new JavaScriptSerializer().Serialize(page == 1 ? first : new[] { finished }), out error);
+            Check(found != null && found.Tag == "v0.3.1" && error == null, "Stable on the next page");
+        }
+
+        // Two small tables only, without an installation sequence or any payload.
+        private static void PackageIdentity(bool dev, string family)
+        {
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".testdb");
+            try
+            {
+                dynamic installer = Activator.CreateInstance(Type.GetTypeFromProgID("WindowsInstaller.Installer", true));
+                dynamic db = installer.OpenDatabase(path, 3);
+                foreach (string sql in new[] {
+                    "CREATE TABLE Property (Property CHAR(72) NOT NULL, Value CHAR(72) PRIMARY KEY Property)",
+                    "INSERT INTO Property (Property, Value) VALUES ('UpgradeCode', '{" + family + "}')",
+                    "INSERT INTO Property (Property, Value) VALUES ('ProductVersion', '0.3.1')",
+                    "CREATE TABLE File (File CHAR(72) NOT NULL PRIMARY KEY File)",
+                    "INSERT INTO File (File) VALUES ('DIIISPL.exe')",
+                    dev ? "INSERT INTO File (File) VALUES ('DIIISPL.ExplorerTAP.dll')" : null })
+                {
+                    if (sql == null) continue;
+                    dynamic view = db.OpenView(sql);
+                    view.Execute();
+                    view.Close();
+                    Marshal.ReleaseComObject(view);
+                }
+                db.Commit();
+                Marshal.ReleaseComObject(db);
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    var release = new Updater.Release { Tag = "v0.3.1-dev.1", Early = true };
+                    bool related = family == VersionText.MsiFamily;
+                    Check(Updater.MatchesPackage(path, release) == (related && dev), "Dev package identity with read lock");
+                    release.Tag = "v0.3.2-dev.1";
+                    Check(!Updater.MatchesPackage(path, release), "Reject renamed older package");
+                    release.Tag = "v0.3.1";
+                    release.Early = false;
+                    Check(Updater.MatchesPackage(path, release) == (related && !dev), "Stable package identity with read lock");
+                }
+            }
+            finally { File.Delete(path); }
+        }
+
         private static int Main()
         {
+            Feeds();
+            PackageIdentity(true, VersionText.MsiFamily);
+            PackageIdentity(false, VersionText.MsiFamily);
+            PackageIdentity(false, Guid.Empty.ToString());
             Parses("v0.2.4", "0.2.4.0");
             Parses("V0.2.4", "0.2.4.0");
             Parses("0.2.4-dev.1", "0.2.4.0");
@@ -78,14 +177,30 @@ namespace DIIISPL
 
             Newer("v0.3.1-alpha.10", "0.3.1-dev.9", true);
             Newer("v0.3.1-alpha.9", "0.3.1-dev.9", false);
-            Newer("v0.3.1-beta.0", "0.3.1-alpha.99999999999999999999", true);
+            Newer("v0.3.1-beta.1", "0.3.1-alpha.99999999999999999999", true);
+            Newer("v0.3.1-beta.10", "0.3.1-beta.9", true);
             Newer("v0.3.1", "0.3.1-beta.2", true);
+            Newer("v0.3.1-dev.1", "0.3.0-dev.1", true);
+            Newer("v0.3.1-dev.1", "0.3.1-dev.1", false);
+            Newer("v0.3.1-beta.0", "0.3.0", false);
+            Newer("v0.3.1-alpha.0", "0.3.0", false);
+            Newer("v0.3.1-dev.0", "0.3.0", false);
+            Newer("v0.3.1", "unknown", false);
             Newer("v0.3.1+build.2", "0.3.1+build.1", false);
             Newer("v0.3.1-alpha.01", "0.3.0", false);
             Newer("v00.3.1", "0.3.0", false);
             Newer("v0.3.1-rc.1", "0.3.0", false);
             Newer("v0.3.1+bad_metadata", "0.3.0", false);
             Newer("v0.3.1.0", "0.3.0", false);
+
+            var installed = new Version(0, 3, 1);
+            Check(VersionText.CanUpgrade("v0.3.1-dev.1", "0.3.0-dev.1", new Version(0, 3, 0)), "Dev bridge");
+            Check(!VersionText.CanUpgrade("v0.3.1-dev.2", "0.3.1-dev.1", installed), "N cannot advance MSI");
+            Check(!VersionText.CanUpgrade("v0.3.1", "0.3.1-beta.2", installed), "Beta to Stable needs a higher MSI");
+            Check(VersionText.CanUpgrade("v0.3.2", "0.3.1-beta.2", installed), "Higher Stable MSI");
+            Check(!VersionText.CanUpgrade("v0.3.2", "0.3.1-dev.1", new Version(0, 3, 3)), "Newer installed MSI");
+            Check(!VersionText.CanUpgrade("v0.3.2", "0.3.3-dev.1", installed), "Lower base despite higher MSI");
+            Check(!VersionText.CanUpgrade("v0.3.2", "0.3.1-dev.1", null), "Unknown installed MSI");
 
             string stable = "DIIISPL-0.3.1-stable-x64.msi";
             string dev = "DIIISPL-0.3.1-dev-x64.msi";
@@ -96,6 +211,10 @@ namespace DIIISPL
             Check(VersionText.InstallerName("v0.3.1-beta.1", false) == null, "Mislabeled Beta");
             Check(VersionText.InstallerName("v0.3.1", true) == null, "Mislabeled Stable");
             Check(VersionText.InstallerName("0.3.1", false) == null, "Release tag requires v");
+            Check(VersionText.InstallerName("v0.3.1+build.2", false) == null, "Metadata is not a release tag");
+            Check(VersionText.InstallerName("v255.255.65535", false) != null, "Largest MSI version");
+            foreach (string tag in new[] { "v256.0.0", "v0.256.0", "v0.0.65536", "v999999999999999.0.0" })
+                Check(VersionText.InstallerName(tag, false) == null, "Out-of-range MSI " + tag);
             Check(!VersionText.MatchesInstaller(stable, dev, "https://example.invalid/DIIISPL-0.3.1-stable-x64.msi"), "Skip wrong channel MSI");
             Check(!VersionText.MatchesInstaller(stable, "DIIISPL-0.3.0-stable-x64.msi", "https://example.invalid/DIIISPL-0.3.1-stable-x64.msi"), "Skip wrong version MSI");
             Check(!VersionText.MatchesInstaller(stable, null, null), "Skip absent MSI");

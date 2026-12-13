@@ -10,11 +10,12 @@ using System.Text.RegularExpressions;
 namespace DIIISPL
 {
     /// <summary>
-    /// The pure text logic of the updater's versions: no WPF, no network, so
-    /// tests\updater-check.cmd compiles this file alone.
+    /// Version rules shared by the build and updater.
     /// </summary>
     internal static class VersionText
     {
+        public const string MsiFamily = "0E2BE8B0-FF5F-4590-9D0A-F7D9E6C6BDC1";
+
         /// <summary>"v1.0.1", "1.0.1", "1.0.1-beta.2" — we take the numbers, discard the rest.</summary>
         public static Version Parse(string text)
         {
@@ -44,8 +45,8 @@ namespace DIIISPL
         private const string Numeric = @"(?:0|[1-9][0-9]*)";
         private static readonly Regex SupportedVersion = new Regex(
             @"\Av?(?<base>" + Numeric + @"\." + Numeric + @"\." + Numeric +
-            @")(?:-(?<kind>dev|alpha|beta)\.(?<sequence>" + Numeric +
-            @"))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z",
+            @")(?:-(?<kind>dev|alpha|beta)\.(?<sequence>[1-9][0-9]*))?" +
+            @"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z",
             RegexOptions.CultureInvariant);
 
         public static bool IsNewer(string candidate, string current)
@@ -53,7 +54,7 @@ namespace DIIISPL
             Match a = SupportedVersion.Match(candidate ?? "");
             if (!a.Success) return false;
             Match b = SupportedVersion.Match(current ?? "");
-            if (!b.Success) return true;
+            if (!b.Success) return false;
 
             string[] left = a.Groups["base"].Value.Split('.');
             string[] right = b.Groups["base"].Value.Split('.');
@@ -82,11 +83,28 @@ namespace DIIISPL
             return kind == "beta" ? 1 : 0;
         }
 
+        // Windows Installer orders only the three numeric fields. Neither N nor
+        // the CLR revision nor the build identifier can advance ProductVersion.
+        public static Version MsiVersion(string text)
+        {
+            Match match = SupportedVersion.Match(text ?? "");
+            Version value;
+            if (!match.Success || !Version.TryParse(match.Groups["base"].Value, out value) ||
+                value.Major > 255 || value.Minor > 255 || value.Build > 65535) return null;
+            return value;
+        }
+
+        public static bool CanUpgrade(string candidate, string current, Version installed)
+        {
+            Version next = MsiVersion(candidate);
+            return next != null && installed != null && next > installed && IsNewer(candidate, current);
+        }
+
         public static string InstallerName(string tag, bool prerelease)
         {
-            if (tag == null || !tag.StartsWith("v", StringComparison.Ordinal)) return null;
+            if (tag == null || !tag.StartsWith("v", StringComparison.Ordinal) || tag.Contains("+")) return null;
             Match version = SupportedVersion.Match(tag);
-            if (!version.Success || version.Groups["kind"].Success != prerelease) return null;
+            if (version.Groups["kind"].Success != prerelease || MsiVersion(tag) == null) return null;
             // The deployed installer has only Stable and Dev variants.
             return "DIIISPL-" + version.Groups["base"].Value + "-" +
                 (prerelease ? "dev" : "stable") + "-x64.msi";
