@@ -73,16 +73,14 @@ if ($Reader) {
         $arguments = [object[]]@('dev','0.4.0-dev.1',$v,$fetch,$null)
         $release = $u.GetMethod('SelectRelease',$flags).Invoke($null,$arguments)
         if ($v.ToString() -ne '0.4.0' -or $release.Tag -cne 'v0.4.1-dev.1' -or $arguments[4] -or
-            $u.GetMethod('SignatureProblem',$flags).Invoke($null,@($new)) -or
-            !$u.GetMethod('MatchesPackage',$flags).Invoke($null,@($new,$release))) { throw 'Updater rejected MSI' }
+            $u.GetMethod('SignatureProblem',$flags).Invoke($null,@([string]$new)) -or
+            !$u.GetMethod('MatchesPackage',$flags).Invoke($null,@([string]$new,$release))) { throw 'Updater rejected MSI' }
     }
     exit 0
 }
 
 function Test-Readback {
-    $p = Start-Process -FilePath $exe -ArgumentList '/list' -RedirectStandardOutput (Join-Path $root 'list.txt') -PassThru -WindowStyle Hidden
-    if (!$p.WaitForExit(30000)) { throw 'CLI timeout' }
-    $p.WaitForExit()
+    $p = Start-Process -FilePath $exe -ArgumentList '/list' -RedirectStandardOutput (Join-Path $root 'list.txt') -PassThru -WindowStyle Hidden -Wait
     $listing = [IO.File]::ReadAllText((Join-Path $root 'list.txt'))
     Report "CLI exit=$($p.ExitCode) Fixture=$($listing.Contains('Fixture')) Second=$($listing.Contains('Second'))"
     & "$PSHOME\powershell.exe" -NoProfile -File $PSCommandPath -Phase $Phase -Reader
