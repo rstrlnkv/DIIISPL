@@ -16,6 +16,7 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
+using System.Xml;
 
 namespace DIIISPL
 {
@@ -61,6 +62,11 @@ namespace DIIISPL
             string asm = Read(root, Path.Combine("src", "AssemblyInfo.cs"));
             string installer = Read(root, Path.Combine("installer", "DIIISPL.wxs"));
             Check(installer.Contains("UpgradeCode=\"" + VersionText.MsiFamily + "\""), "Different MSI family");
+            var wix = new XmlDocument { XmlResolver = null };
+            wix.LoadXml(installer);
+            var upgrades = wix.GetElementsByTagName("MajorUpgrade", "http://schemas.microsoft.com/wix/2006/wi");
+            Check(upgrades.Count == 1 && ((XmlElement)upgrades[0]).GetAttribute("Schedule") == "afterInstallInitialize",
+                "Remove the old MSI inside the transaction so a failed upgrade restores it.");
             MatchCollection info = Regex.Matches(asm, @"AssemblyInformationalVersion\(""([^""]*)""\)");
             Check(info.Count == 1, "AssemblyInfo.cs must have exactly one AssemblyInformationalVersion");
             if (info.Count != 1) return;
