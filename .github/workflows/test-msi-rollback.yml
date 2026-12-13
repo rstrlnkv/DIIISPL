@@ -12,13 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 1ac1ea753cacb26baa5a01f56e49609925bb1295
+          ref: 6b0eb0cdcbefb6458447cbfd6a4cdb2335823f58
           fetch-depth: 0
           persist-credentials: false
       - name: Confirm checkout and both channels
         shell: powershell
         run: |
-          if ((git rev-parse HEAD) -cne '1ac1ea753cacb26baa5a01f56e49609925bb1295' -or (git rev-parse 'HEAD^{tree}') -cne '0828ab8ab55c4b6df1eed2614cd617d927c2468b' -or (git status --porcelain)) { throw 'Unexpected checkout' }
+          if ((git rev-parse HEAD) -cne '6b0eb0cdcbefb6458447cbfd6a4cdb2335823f58' -or (git rev-parse 'HEAD^{tree}') -cne '0828ab8ab55c4b6df1eed2614cd617d927c2468b' -or (git status --porcelain)) { throw 'Unexpected checkout' }
           git rev-list --count HEAD
           & .\scripts\build.cmd
           if ($LASTEXITCODE) { throw 'Stable build' }
@@ -37,15 +37,32 @@ jobs:
           git config --global user.name 'Fixture'
           git config --global user.email 'fixture@example.invalid'
           bash -o igncr tests/build-guard-check.sh
-  readiness:
-    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner
-    permissions: {}
-    runs-on: windows-2025
-    timeout-minutes: 3
-    steps:
-      - name: Check release prerequisites without exporting signing material
+      - name: Confirm the unchanged native library and packaging toolchain
         shell: powershell
-        env:
-          READY: ${{ secrets.SIGN_PFX != '' && secrets.SIGN_PFX_PASSWORD != '' }}
         run: |
-          if ($env:READY -ne 'true') { throw 'Release signing is unavailable on this runner' }
+          $ErrorActionPreference = 'Stop'
+          $prev = '09b9bfab74e2199adbf96899e92b6c1f2bc11563'
+          git diff --exit-code $prev HEAD -- native
+          if ($LASTEXITCODE) { throw 'Native inputs have changed' }
+          $pin = '103850469089DEECC19D0DD6CE1D4DD3307601FA'
+          $msi = Join-Path $env:RUNNER_TEMP 'previous.msi'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/rstrlnkv/DIIISPL/releases/download/v0.4.0-dev.1/DIIISPL-0.4.0-dev-x64.msi' -OutFile $msi
+          if ((Get-FileHash $msi).Hash -ne '24c979718c457d7414e071ccab4548657f7e78301eff15e8d87724dde401372a' -or
+              (Get-AuthenticodeSignature $msi).SignerCertificate.Thumbprint -ne $pin) { throw 'Wrong previous MSI' }
+          $target = Join-Path $env:RUNNER_TEMP 'previous-files'
+          $p = Start-Process -FilePath "$env:WINDIR\system32\msiexec.exe" -ArgumentList ('/a "{0}" /qn /norestart TARGETDIR="{1}"' -f $msi,$target) -Wait -WindowStyle Hidden -PassThru
+          if ($p.ExitCode) { throw "Admin extraction failed $($p.ExitCode)" }
+          $dll = @(Get-ChildItem -LiteralPath $target -Recurse -File -Filter DIIISPL.ExplorerTAP.dll)
+          if ($dll.Count -ne 1 -or (Get-FileHash -LiteralPath $dll[0].FullName).Hash -ne 'bbd41b8d3b7bf499228fd2deeba517e1fefac16ea678768169a52f0ded3fc590') { throw 'Library bytes changed' }
+          $sig = Get-AuthenticodeSignature $dll[0].FullName
+          if ($sig.SignerCertificate.Thumbprint -ne $pin -or !$sig.TimeStamperCertificate) { throw 'Library signing mismatch' }
+          Copy-Item -LiteralPath $dll[0].FullName -Destination .\DIIISPL.ExplorerTAP.dll
+          Write-Host 'Original signed library and unchanged native source verified'
+          $tool = (Get-Command nuget.exe -CommandType Application | Select-Object -First 1).Source
+          if ((Get-AuthenticodeSignature $tool).Status -ne 'Valid') { throw 'NuGet signature' }
+          Copy-Item -LiteralPath $tool -Destination .\native\nuget.exe
+          & $tool install WiX -Version 3.14.1 -OutputDirectory installer\wix -ExcludeVersion -NonInteractive -Source https://api.nuget.org/v3/index.json -DirectDownload
+          if ($LASTEXITCODE) { throw 'WiX import failed' }
+          & $tool verify -Signatures (Resolve-Path .\installer\wix\WiX\WiX.nupkg).Path
+          if ($LASTEXITCODE) { throw 'WiX signature' }
+          if (Test-Path .\installer\sign.thumbprint) { throw 'Local signing selection' }
