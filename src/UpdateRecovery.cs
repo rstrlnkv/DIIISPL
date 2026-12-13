@@ -236,7 +236,9 @@ namespace DIIISPL
                     if (Hash(input) != digest) return 2;
                     Validate(path, release);
                     var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"));
-                    start.Arguments = (registered == target ? "/fa" : "/i") +
+                    // On repair the original download can be gone. Recache from
+                    // this verified source instead of prompting for the old path.
+                    start.Arguments = (registered == target ? "/fva" : "/i") +
                         " \"" + path + "\" /qb /norestart";
                     start.UseShellExecute = true;
                     using (var process = Process.Start(start))
