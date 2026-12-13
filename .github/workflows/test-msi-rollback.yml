@@ -12,16 +12,40 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 1a7755f2bda2a8b932cc2b32f0f1a2251b865073
+          ref: 1ac1ea753cacb26baa5a01f56e49609925bb1295
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the regression test detects the previous schedule
+      - name: Confirm checkout and both channels
         shell: powershell
         run: |
-          if ((git rev-parse HEAD) -cne '1a7755f2bda2a8b932cc2b32f0f1a2251b865073') { throw 'Unexpected source' }
-          $log = & .\tests\version-check.cmd
-          $log
-          if ($LASTEXITCODE -ne 1 -or $log -cne 'FAIL: Remove the old MSI inside the transaction so a failed upgrade restores it.') {
-            throw 'Unexpected regression result'
+          if ((git rev-parse HEAD) -cne '1ac1ea753cacb26baa5a01f56e49609925bb1295' -or (git rev-parse 'HEAD^{tree}') -cne '0828ab8ab55c4b6df1eed2614cd617d927c2468b' -or (git status --porcelain)) { throw 'Unexpected checkout' }
+          git rev-list --count HEAD
+          & .\scripts\build.cmd
+          if ($LASTEXITCODE) { throw 'Stable build' }
+          & .\scripts\build.cmd dev
+          if ($LASTEXITCODE) { throw 'Dev build' }
+          foreach ($check in 'version','changelog','updater') {
+            & ".\tests\$check-check.cmd"
+            if ($LASTEXITCODE) { throw "Failed $check checks" }
           }
-          Write-Host 'The original MSI schedule fails the new rollback check'
+          & .\scripts\validate-release-tag.ps1 -Tag 'v0.4.1-dev.1'
+          & .\tests\about-check.ps1 -ShowDialog
+          if ($LASTEXITCODE) { throw 'About' }
+      - name: Verify build and installer guards
+        shell: bash
+        run: |
+          git config --global user.name 'Fixture'
+          git config --global user.email 'fixture@example.invalid'
+          bash -o igncr tests/build-guard-check.sh
+  readiness:
+    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner
+    permissions: {}
+    runs-on: windows-2025
+    timeout-minutes: 3
+    steps:
+      - name: Check release prerequisites without exporting signing material
+        shell: powershell
+        env:
+          READY: ${{ secrets.SIGN_PFX != '' && secrets.SIGN_PFX_PASSWORD != '' }}
+        run: |
+          if ($env:READY -ne 'true') { throw 'Release signing is unavailable on this runner' }
