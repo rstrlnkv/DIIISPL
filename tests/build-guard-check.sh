@@ -11,7 +11,7 @@
 # root laid over them, so uncommitted changes to build.cmd are what is tested.
 # Never runs tests/run-tests.cmd. The exe from the normal build is kept.
 
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE   # a hook or IDE task must not point the test at the real repository
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR   # a hook or IDE task must not point the test at the real repository
 unset DIIISPL_SIGN_THUMBPRINT DIIISPL_BUILD_PLAN DIIISPL_VERSION DIIISPL_CHANNEL
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -206,7 +206,8 @@ run_build "$ROOT" "DIIISPL_BUILD_PLAN=$(cygpath -w "$T/preview.json")"
 R="$T/reserved"
 mkdir -p "$R/scripts" "$R/src"
 git -C "$ROOT" archive "$SHA" src scripts installer/sign.cmd licenses LICENSE CHANGELOG.md CHANGELOG.ru.md .gitignore | tar -xf - -C "$R" || exit 1
-cp "$ROOT/scripts/build.cmd" "$R/scripts/build.cmd" || exit 1
+cp "$ROOT/scripts/build.cmd" "$ROOT/scripts/BuildMetadata.cs" "$R/scripts/" || exit 1
+cp "$ROOT/src/ReleasePolicy.cs" "$ROOT/src/Updater.cs" "$R/src/" || exit 1
 cat > "$R/src/AssemblyInfo.cs" <<'CS'
 using System.Reflection;
 [assembly: AssemblyVersion("0.2.1.0")]
@@ -219,7 +220,7 @@ REV=$(git -C "$R" rev-parse HEAD) || exit 1
 cat > "$T/reserved.json" <<JSON
 {"project":"diiispl","family":"0E2BE8B0-FF5F-4590-9D0A-F7D9E6C6BDC1","platformCheck":"msi",
  "source":"$REV","version":"0.2.1","sourceVersion":"0.2.1","channel":"DEV","stage":"DEV",
- "status":"reserved","gitCount":1,"buildNumber":42,"revision":1,"buildIdentifier":"002B42a"}
+ "status":"reserved","iteration":1,"request":"bid1-1-test","gitCount":1,"buildNumber":42,"revision":1,"buildIdentifier":"002B42a"}
 JSON
 PLAN=$(cygpath -w "$T/reserved.json")
 for ref in dev detached; do
@@ -229,11 +230,28 @@ for ref in dev detached; do
     fail "11: valid $ref build refused or lost its ID: $OUT"
 done
 if grep -aq '^exit /b 0' "$M/installer/build-msi.cmd" && ! grep -qi 'nuget' "$M/installer/build-msi.cmd"; then
-  cp "$R/DIIISPL.exe" "$R/.channel" "$M/" && cp "$R/src/AssemblyInfo.cs" "$M/src/" || exit 1
+  # Validate the actual reserved checkout. A copied EXE and plan cannot prove source identity.
+  cp "$M/installer/build-msi.cmd" "$R/installer/build-msi.cmd" || exit 1
+  M="$R"
   msi_sandbox DIIISPL_CHANNEL=dev "DIIISPL_BUILD_PLAN=$PLAN"
   [ "$RC" -eq 0 ] || fail "11: installer rejected the reserved EXE: $OUT"
   msi_sandbox DIIISPL_CHANNEL=dev
   [ "$RC" -ne 0 ] || fail "11: installer accepted the reserved EXE without its plan"
+  msi_sandbox DIIISPL_CHANNEL=dev "DIIISPL_BUILD_PLAN=$PLAN" "GIT_DIR=$(cygpath -w "$R/.git")"
+  [ "$RC" -ne 0 ] || fail "11: installer accepted an inherited Git directory"
+  for pair in 'DEV dev' 'diiispl magickeys' 'msi wrong' '0E2BE8B0 0E2BE8B1' 'sourceVersion":"0.2.1 sourceVersion":"0.2.2'; do
+    sed "s/${pair% *}/${pair#* }/" "$T/reserved.json" > "$T/foreign.json" || exit 1
+    msi_sandbox DIIISPL_CHANNEL=dev "DIIISPL_BUILD_PLAN=$(cygpath -w "$T/foreign.json")"
+    [ "$RC" -ne 0 ] || fail "11: installer accepted mismatched metadata ($pair)"
+  done
+  git -C "$R" -c user.name=Fixture -c user.email=test@example.invalid commit --allow-empty -qm moved || exit 1
+  msi_sandbox DIIISPL_CHANNEL=dev "DIIISPL_BUILD_PLAN=$PLAN"
+  [ "$RC" -ne 0 ] || fail "11: installer accepted old EXE and plan after HEAD moved"
+  git -C "$R" checkout -q --detach "$REV" || exit 1
+  echo '// fixture edit' >> "$R/src/AssemblyInfo.cs"
+  msi_sandbox DIIISPL_CHANNEL=dev "DIIISPL_BUILD_PLAN=$PLAN"
+  [ "$RC" -ne 0 ] || fail "11: installer accepted modified source"
+  git -C "$R" restore --worktree -- src/AssemblyInfo.cs || exit 1
 fi
 git -C "$R" checkout -q -b dev-extra || exit 1
 run_build "$R" DIIISPL_CHANNEL=dev "DIIISPL_BUILD_PLAN=$PLAN"

@@ -25,8 +25,9 @@ if not exist "%BUILDDIR%" mkdir "%BUILDDIR%"
 
 if not exist "%NUGET%" (
   echo Downloading nuget.exe...
-  powershell -NoProfile -Command "Invoke-WebRequest https://dist.nuget.org/win-x86-commandline/latest/nuget.exe -OutFile '%NUGET%' -UseBasicParsing" || exit /b 1
+  powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; $tmp = $env:NUGET + '.' + [Guid]::NewGuid().ToString('N'); try { Invoke-WebRequest https://dist.nuget.org/win-x86-commandline/latest/nuget.exe -OutFile $tmp -UseBasicParsing; [IO.File]::Move($tmp, $env:NUGET) } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force } }" || exit /b 1
 )
+powershell -NoProfile -NonInteractive -File "%~dp0verify-tools.ps1" -NuGet "%NUGET%" || exit /b 1
 
 echo === NuGet packages ===
 "%NUGET%" install "%~dp0ExplorerTAP\packages.config" -OutputDirectory "%~dp0packages" -NonInteractive || exit /b 1
