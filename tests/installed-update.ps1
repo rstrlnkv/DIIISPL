@@ -120,7 +120,7 @@ if ($Upgrade -or $Inspect) {
     Assert-Payload $path $targetHash
     $invalid = Join-Path $root 'invalid.msi'
     [IO.File]::WriteAllText($invalid,'Invalid installer fixture')
-    if (!$updater.GetMethod('SignatureProblem',$flags).Invoke($null,@($invalid))) {
+    if (!$updater.GetMethod('SignatureProblem',$flags).Invoke($null,@([string]$invalid))) {
         throw 'The installed client accepted an unsigned file.'
     }
     $installArgs = [object[]]@([string]$path,$null)
