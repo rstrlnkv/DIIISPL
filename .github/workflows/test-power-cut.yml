@@ -8,24 +8,73 @@ on:
 permissions:
   contents: read
 jobs:
-  calibrate:
-    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner
-    runs-on: windows-2025
-    timeout-minutes: 10
+  power:
+    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner && github.run_attempt == 1 && contains(github.event.head_commit.message, '[power-lab]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
           sparse-checkout: tests/power-cut
-      - name: Observe the MSI interruption point during an uninterrupted upgrade
-        shell: powershell
+      - name: Check the published MSI inputs
+        working-directory: ${{ runner.temp }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $job = Join-Path $env:RUNNER_TEMP 'Calibration'
-          New-Item -ItemType Directory -Path $job | Out-Null
-          Copy-Item -LiteralPath 'tests\power-cut\lab.ps1' -Destination $job
-          $base = 'https://github.com/rstrlnkv/DIIISPL/releases/download'
-          Invoke-WebRequest -UseBasicParsing -Uri "$base/v0.4.0-dev.1/DIIISPL-0.4.0-dev-x64.msi" -OutFile (Join-Path $job 'old.msi')
-          Invoke-WebRequest -UseBasicParsing -Uri "$base/v0.4.1-dev.1/DIIISPL-0.4.1-dev-x64.msi" -OutFile (Join-Path $job 'new.msi')
-          & "$PSHOME\powershell.exe" -NoProfile -File (Join-Path $job 'lab.ps1') -Phase Validate
-          if ($LASTEXITCODE) { throw 'Calibration failed' }
+          set -eu
+          base=https://github.com/rstrlnkv/DIIISPL/releases/download
+          curl --retry 3 -fsSL "$base/v0.4.0-dev.1/DIIISPL-0.4.0-dev-x64.msi" -o old.msi
+          curl --retry 3 -fsSL "$base/v0.4.1-dev.1/DIIISPL-0.4.1-dev-x64.msi" -o new.msi
+          echo '24c979718c457d7414e071ccab4548657f7e78301eff15e8d87724dde401372a  old.msi' | sha256sum -c
+          echo '4ff62f6412bfe7bd95e2510ce15e3d8623a643ff0199915e8d128eb7a953f45a  new.msi' | sha256sum -c
+      - name: Prepare disposable VM host
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          df -h .
+          free -h
+          sudo apt-get -o Acquire::Retries=3 -qq update
+          sudo env NEEDRESTART_MODE=l apt-get -o Acquire::Retries=3 install -qq --no-install-recommends qemu-system-x86 genisoimage wimtools p7zip-full tesseract-ocr tesseract-ocr-eng > /dev/null
+          qemu-system-x86_64 --version
+          # Runner-scoped KVM group, no world access to the device or root hypervisor.
+          if test -c /dev/kvm && getent group kvm > /dev/null; then
+            sudo usermod --append --groups kvm "$(id -un)" || echo 'Use unprivileged software emulation'
+          fi
+          mkdir -m 700 lab lab/seed
+          cp old.msi new.msi "$GITHUB_WORKSPACE/tests/power-cut/lab.ps1" lab/seed
+          cp "$GITHUB_WORKSPACE/tests/power-cut/"{host,answer}.py lab/
+          cd lab
+          python3 -m py_compile host.py answer.py
+          python3 -I answer.py
+          genisoimage -quiet -J -R -o seed.iso seed
+          cat > start.sh <<'SH'
+          set -eu
+          if id -Gn "$(id -un)" | tr ' ' '\n' | grep -qx kvm; then
+            sg kvm -c 'python3 -I host.py "$PHASE"' </dev/null
+          else
+            python3 -I host.py "$PHASE"
+          fi
+          SH
+      - name: Verify Microsoft Server 2025 Evaluation media and Desktop Experience index
+        working-directory: ${{ runner.temp }}/lab
+        run: |
+          set -euo pipefail
+          image=https://software-static.download.prss.microsoft.com/dbazure/998969d5-f34g-4e03-ac9d-1f9786c66749/26100.32230.260111-0550.lt_release_svc_refresh_SERVER_EVAL_x64FRE_en-us.iso
+          curl --proto '=https' --retry 3 --connect-timeout 30 -fsS "$image" -o install.iso
+          echo '7b052573ba7894c9924e3e87ba732ccd354d18cb75a883efa9b900ea125bfd51  install.iso' | sha256sum -c
+          7z e -ssc- -y install.iso sources/install.wim > /dev/null
+          wimlib-imagex info install.wim 2 | tee index.txt
+          grep -Eiq 'Server 2025 Standard Evaluation|ServerStandardEval' index.txt
+          grep -Eiq 'Desktop Experience|Installation Type: *Server *
+      - name: Install isolated Windows and cut guest power during signed MSI replacement
+        working-directory: ${{ runner.temp }}/lab
+        run: PHASE=first bash start.sh
+      - name: Cold boot the original disk without setup media and verify before any repairs
+        working-directory: ${{ runner.temp }}/lab
+        run: PHASE=after bash start.sh
+ index.txt
+      - name: Install isolated Windows and cut guest power during signed MSI replacement
+        working-directory: ${{ runner.temp }}/lab
+        run: PHASE=first bash start.sh
+      - name: Cold boot the original disk without setup media and verify before any repairs
+        working-directory: ${{ runner.temp }}/lab
+        run: PHASE=after bash start.sh
