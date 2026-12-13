@@ -46,6 +46,9 @@ $before = (Get-FileHash $exe).Hash
 Resume-Test (Stage) 0
 if ((Get-FileHash $exe).Hash -ne $before) { throw 'Replaced intact version' }
 Write-Host 'PASS canceled update'
+$orphan = Stage
+$removed = Stage
+$zero = Stage
 $retry = Stage
 $other = Stage
 $repair = Stage
@@ -68,3 +71,29 @@ foreach ($pair in ($expected -split '\|')) {
     if ((Get-FileHash (Join-Path $install $name)).Hash -ne $digest) { throw "Bad file $name" }
 }
 Write-Host 'PASS restored signed product and all five files, repeated invocation harmless'
+
+$copy = Join-Path $root 'target.bin'
+Copy-Item $exe $copy
+function Remove-Fixture {
+    $id = '{64EF6E66-DED9-4030-A644-ED376C289FFB}'
+    if ((Start-Process msiexec.exe "/x $id /qn /norestart" -Wait -PassThru).ExitCode) { throw 'Fixture uninstall failed' }
+    if ((Test-Path $exe) -or $type.GetMethod('Registered',$flags).Invoke($null,@())) { throw 'Fixture still installed' }
+}
+Remove-Fixture
+Resume-Test $removed 0
+if (Test-Path $exe) { throw 'Reinstalled after uninstall' }
+Write-Host 'PASS respected uninstall'
+foreach ($source in @($orphan,$zero)) {
+    [IO.Directory]::CreateDirectory($install) | Out-Null
+    if ($source -eq $zero) {
+        [IO.File]::WriteAllBytes($exe,[byte[]]::new((Get-Item $copy).Length))
+    } else { Copy-Item $copy $exe }
+    Resume-Test $source 0
+    if (!$type.GetMethod('Registered',$flags).Invoke($null,@()) -or (Get-ItemProperty HKLM:\Software\DIIISPL).StartMenuShortcut) { throw 'Lost registration or shortcut choice' }
+    foreach ($pair in ($expected -split '\|')) {
+        $name,$digest = $pair.Split('=')
+        if ((Get-FileHash (Join-Path $install $name)).Hash -ne $digest) { throw "Bad file $name" }
+    }
+    Write-Host 'PASS restored missing registration, shortcut choice and all five files'
+    Remove-Fixture
+}
