@@ -270,6 +270,46 @@ public static class RollbackProbe {
     static void Check(uint code, string step) {
         if (code != 0) throw new Exception(step + ": " + code);
     }
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiDatabaseApplyTransformW(uint db, string path, int flags);
+    [DllImport("msi.dll")] static extern uint MsiViewFetch(uint view, out uint record);
+    [DllImport("msi.dll")] static extern int MsiRecordGetInteger(uint record, uint field);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiRecordGetStringW(uint record, uint field, System.Text.StringBuilder value, ref uint length);
+    static System.Collections.Generic.Dictionary<string,int> Schedule(uint db) {
+        var rows = new System.Collections.Generic.Dictionary<string,int>();
+        uint view = 0, record = 0;
+        try {
+            Check(MsiDatabaseOpenViewW(db,"SELECT `Action`,`Sequence` FROM `InstallExecuteSequence`",out view),"Read view");
+            Check(MsiViewExecute(view,0), "Read schedule");
+            while (true) {
+                uint status = MsiViewFetch(view,out record);
+                if (status == 259) break;
+                Check(status,"Read action");
+                try {
+                    var action = new System.Text.StringBuilder(256);
+                    uint size = 256;
+                    Check(MsiRecordGetStringW(record,1,action,ref size),"Read key");
+                    rows.Add(action.ToString(),MsiRecordGetInteger(record,2));
+                } finally { MsiCloseHandle(record); }
+            }
+            Check(MsiViewClose(view),"Close verification");
+        } finally { if (view != 0) MsiCloseHandle(view); }
+        return rows;
+    }
+    public static void CheckControl(string scratch, string transform) {
+        uint db = 0;
+        try {
+            Check(MsiOpenDatabaseW(scratch,new IntPtr(1),out db),"Open verification copy");
+            var expected = Schedule(db);
+            if (expected["RemoveExistingProducts"] != 1401 || expected["InstallInitialize"] != 1500)
+                throw new Exception("Unexpected action order");
+            expected["RemoveExistingProducts"] = 1501;
+            Check(MsiDatabaseApplyTransformW(db,transform,0),"Apply transform to test copy");
+            var actual = Schedule(db);
+            if (actual.Count != expected.Count) throw new Exception("Action count changed");
+            foreach (var row in expected)
+                if (row.Value != actual[row.Key]) throw new Exception("Unexpected action " + row.Key);
+        } finally { if (db != 0) MsiCloseHandle(db); }
+    }
     public static void BuildControl(string published, string scratch, string transform) {
         uint reference = 0, experiment = 0, view = 0;
         try {
@@ -387,19 +427,8 @@ function New-ScheduleControl {
     Write-Host 'Generated one-action schedule control'
     $checkPath = Join-Path $root 'check.msi'
     Copy-Item -LiteralPath $candidate -Destination $checkPath -ErrorAction Stop
-    $check = Invoke-DbMethod $wi OpenDatabase @($checkPath,1)
-    try {
-        Invoke-DbMethod $check ApplyTransform @($change,0) | Out-Null
-        $result = Read-Table $check 'SELECT `Action`,`Sequence` FROM `InstallExecuteSequence`'
-        $deltas = @($schedule.Keys | Where-Object { $schedule[$_] -ne $result[$_] })
-        if ($result.Count -ne $schedule.Count -or $deltas.Count -ne 1 -or
-            $deltas[0] -cne 'RemoveExistingProducts' -or $result.RemoveExistingProducts -ne $seq) {
-            throw 'Unexpected transform'
-        }
-        Write-Host "CONTROL RemoveExistingProducts=$seq after InstallInitialize=$($result.InstallInitialize). Other actions unchanged."
-    } finally {
-        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($check)
-    }
+    [RollbackProbe]::CheckControl($checkPath,$change)
+    Write-Host "CONTROL RemoveExistingProducts=$seq after InstallInitialize=$($schedule.InstallInitialize). Other actions unchanged."
     Assert-Payload $candidate $targetHash
     return $change
 }
