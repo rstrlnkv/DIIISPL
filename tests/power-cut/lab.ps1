@@ -265,7 +265,9 @@ try {
     $fixture | ForEach-Object {
         $_.Replace('Fixture','Second').Replace('order = 7','order = 12').Replace('SYNTHETIC','SYNTHETIC_2').Replace('1920','2560')
     } | Set-Content -LiteralPath (Join-Path $root 'Second.layout') -Encoding UTF8
-    @('channel=dev','language=en','autoswitch=0','trayhint=1') | Set-Content -LiteralPath (Join-Path $root 'settings.ini') -Encoding UTF8
+    # A user-initiated update has just checked the feed. Keep the next daily poll out of the byte comparison.
+    $lastCheck = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ',[Globalization.CultureInfo]::InvariantCulture)
+    @('channel=dev','language=en','autoswitch=0','trayhint=1',"lastcheck=$lastCheck") | Set-Content -LiteralPath (Join-Path $root 'settings.ini') -Encoding UTF8
     [void][IO.Directory]::CreateDirectory($profiles)
     foreach ($name in 'Fixture.layout','Second.layout') { Copy-Item -LiteralPath (Join-Path $root $name) -Destination $profiles }
     Copy-Item -LiteralPath (Join-Path $root 'settings.ini') -Destination $settings
@@ -283,6 +285,9 @@ try {
         if (!(Test-Path $key)) { [void](New-Item $key) }
         $after = 'powershell.exe -NoProfile -WindowStyle Hidden -File C:\PowerLab\lab.ps1 -Phase After'
         New-ItemProperty -LiteralPath $key -Name 'PowerLab' -Value $after -PropertyType String | Out-Null
+        $once = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\RunOnce')
+        $once.Flush()
+        $once.Close()
         Write-VolumeCache -DriveLetter C
     }
     Report 'ARMED'
