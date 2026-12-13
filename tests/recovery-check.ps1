@@ -26,7 +26,14 @@ function Stage {
     return $dir
 }
 function Resume-Test($dir,$expected) {
-    $result = (Start-Process "$dir\Restore.exe" '/resume-update' -Wait -PassThru).ExitCode
+    Write-Host "Checking $dir"
+    $task = Start-Process "$dir\Restore.exe" '/resume-update' -PassThru
+    if (!$task.WaitForExit(45000)) {
+        Get-Process Restore,msiexec -ErrorAction SilentlyContinue | Select-Object Name,MainWindowTitle,Responding | Format-Table | Out-Host
+        Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='MsiInstaller'} -MaxEvents 8 | ForEach-Object { Write-Host $_.Id $_.Message.Substring(0,[Math]::Min(165,$_.Message.Length)) }
+        throw 'Timed out awaiting recovery'
+    }
+    $result = $task.ExitCode
     Write-Host "Resume returned $result expected $expected"
     if ($result -ne $expected) { throw 'Wrong recovery decision' }
     if (!$expected -and (Test-Path "$dir\pending")) { throw 'Stale intent' }
@@ -52,6 +59,7 @@ Resume-Test $retry 0
 Resume-Test $other 0
 if ($type.GetMethod('Registered',$flags).Invoke($null,@()).ToString() -ne '0.4.1') { throw 'Upgrade failed' }
 [IO.File]::WriteAllBytes((Join-Path $install 'DIIISPL.ExplorerTAP.dll'),[byte[]]@(1,2,3))
+Write-Host 'Checking registered product repair'
 Resume-Test $repair 0
 $expected = (Select-String -Path .\tests\power-cut\lab.ps1 -SimpleMatch 'DIIISPL.exe=73152').Line.Split("'")[1]
 if (($expected -split '\|').Count -ne 5) { throw 'Invalid inventory' }
