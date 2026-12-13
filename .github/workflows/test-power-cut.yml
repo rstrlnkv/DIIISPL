@@ -1,0 +1,55 @@
+name: DIIISPL isolated power interruption lab
+on:
+  push:
+    branches: [ai/diiispl-power-cut]
+    paths:
+      - '.github/workflows/test-power-cut.yml'
+      - 'tests/power-cut/**'
+permissions:
+  contents: read
+jobs:
+  lab:
+    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check disposable host capacity
+        run: |
+          set -eu
+          df -h "$RUNNER_TEMP" /mnt
+          nproc
+          free -h
+          uname -m
+          ls -l /dev/kvm || true
+          if test -w /dev/kvm; then echo 'KVM device available'; fi
+          command -v qemu-system-x86_64 || true
+      - name: Check the published MSI inputs
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          base=https://github.com/rstrlnkv/DIIISPL/releases/download
+          curl --retry 3 -fsSL "$base/v0.4.0-dev.1/DIIISPL-0.4.0-dev-x64.msi" -o old.msi
+          curl --retry 3 -fsSL "$base/v0.4.1-dev.1/DIIISPL-0.4.1-dev-x64.msi" -o new.msi
+          echo '24c979718c457d7414e071ccab4548657f7e78301eff15e8d87724dde401372a  old.msi' | sha256sum -c
+          echo '4ff62f6412bfe7bd95e2510ce15e3d8623a643ff0199915e8d128eb7a953f45a  new.msi' | sha256sum -c
+      - name: Check emulator and blank disposable disk
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          sudo apt-get -qq update
+          sudo apt-get install -qq --no-install-recommends qemu-system-x86 qemu-utils genisoimage wimtools > /dev/null
+          qemu-system-x86_64 --version
+          qemu-img create -f qcow2 scratch.qcow2 48G
+          python3 - <<'PY'
+          import os, subprocess, time
+          accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+          print("Testing acceleration", accel, flush=True)
+          for phase in ["power on", "cold start"]:
+              vm = subprocess.Popen(["qemu-system-x86_64", "-machine", "pc", "-accel", accel, "-m", "512", "-nic", "none", "-display", "none", "-drive", "file=scratch.qcow2,if=ide,format=qcow2,cache=directsync"])
+              time.sleep(3)
+              assert vm.poll() is None
+              vm.kill()
+              assert vm.wait() == -9
+              print(phase, "on the same blank disk OK")
+          subprocess.run(["qemu-img", "check", "scratch.qcow2"], check=True)
+          PY
