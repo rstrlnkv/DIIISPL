@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][ValidateSet('stable','dev','legacy')][string]$From,
     [switch]$Upgrade,
-    [switch]$ReadBack
+    [switch]$ReadBack,
+    [switch]$Retry
 )
 
 $ErrorActionPreference = 'Stop'
@@ -81,12 +82,22 @@ function Assert-Profile($assembly) {
 }
 
 # Use a separate process for each installed binary so the installer can replace it.
-if ($Upgrade -or $ReadBack) {
+if ($Upgrade -or $ReadBack -or $Retry) {
     $app = [Reflection.Assembly]::LoadFrom($exe)
     $updater = $app.GetType('DIIISPL.Updater', $true)
     $prefs = $app.GetType('DIIISPL.Settings', $true)
     $channel = $prefs.GetProperty('Channel', $flags)
     Assert-Profile $app
+    if ($Retry) {
+        $path = [IO.File]::ReadAllText((Join-Path $root 'download.txt'))
+        Assert-Payload $path $targetHash
+        $installArgs = [object[]]@([string]$path,$null)
+        if (!$updater.GetMethod('Install',$flags).Invoke($null,$installArgs)) {
+            throw "Could not retry via the restored app $($installArgs[1])"
+        }
+        Write-Host "Restored updater launched the original MSI via Install"
+        exit 0
+    }
     if ($ReadBack) {
         $other = $app.GetType('DIIISPL.Store', $true).GetMethod('LoadByName',$flags).Invoke($null,@('Second'))
         if ($other.Order -ne 12 -or $other.Displays.Count -ne 1 -or $other.Displays[0].Width -ne 2560 -or
@@ -323,7 +334,7 @@ function Test-Failure([string]$name, [string]$extra) {
     $evidence | Select-Object -Last 24 | ForEach-Object { Write-Host ("TRACE " + $_.Replace($install,'<test>').Substring(0,[Math]::Min(180,$_.Replace($install,'<test>').Length))) }
     if ([RollbackProbe]::exception) { throw [RollbackProbe]::exception }
     if (![RollbackProbe]::fault -or ![RollbackProbe]::sawRemoval -or ![RollbackProbe]::cleared -or
-        $result -notin 1602,1603 -or !($lines -match 'Action ended .*RemoveExistingProducts\. Return value 1') -or
+        ![RollbackProbe]::sawNewExe -or $result -ne 1603 -or !($lines -match 'Error 1301\.') -or !($lines -match 'Action ended .*RemoveExistingProducts\. Return value 1') -or
         !($lines -match 'Rollback:|RollbackInfo|Rolling back action|Rollback of action') -or
         !($lines -match 'Executing op: FileCopy\(.*DIIISPL.exe')) {
         throw 'No proof of a mid-install fault and rollback'
@@ -334,18 +345,69 @@ function Test-Failure([string]$name, [string]$extra) {
     return $programOk
 }
 
-$survived = Test-Failure 'published' ''
-if (!$survived) {
-    if ((Get-Product) -ne '<none>' -or (Test-Path -LiteralPath $exe)) {
-        throw 'Partial original product remains. Snapshot captured, no further changes.'
+# Compare one schedule change in a throwaway transform. No package is
+# saved, re-signed or distributed. Only the test VM sees the transform.
+function New-ScheduleControl {
+    $change = Join-Path $root 'timing.mst'
+    $source = Join-Path $root 'scratch.msi'
+    Copy-Item -LiteralPath $candidate -Destination $source -ErrorAction Stop
+    $baselineDb = Invoke-DbMethod $wi OpenDatabase @($candidate,0)
+    $experiment = Invoke-DbMethod $wi OpenDatabase @($source,1)
+    $seq = $schedule.InstallInitialize + 1
+    if ($schedule.Values -contains $seq -or $seq -ge $schedule.ProcessComponents) {
+        throw 'No space after InstallInitialize'
     }
-    Write-Host 'Recovery begins only after recording the failed rollback'
-    Set-Baseline 'recovery'
-    if ((Get-Product) -cne $products -or (Get-Snapshot $install) -cne $files -or
-        (Get-LocationMarker) -cne $location -or (Get-FileDigest $settings) -cne $preferences -or
-        (Get-Snapshot (Split-Path $fixtureFile)) -cne $profiles) { throw 'Recovery mismatch' }
-    Read-Profiles
-    Write-Host 'RECOVERY original MSI reinstalled with identical files, profiles and settings'
-    throw 'Published MSI did not restore the previous installation'
+    try {
+        $sql = 'UPDATE `InstallExecuteSequence` SET `Sequence` = ' + $seq + ' WHERE `Action` = ''RemoveExistingProducts'''
+        $update = Invoke-DbMethod $experiment OpenView @($sql)
+        Invoke-DbMethod $update Execute @() | Out-Null
+        Invoke-DbMethod $update Close @() | Out-Null
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($update)
+        Invoke-DbMethod $experiment GenerateTransform @($baselineDb,$change) | Out-Null
+        Invoke-DbMethod $experiment CreateTransformSummaryInfo @($baselineDb,$change,0,2) | Out-Null
+    } finally {
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($experiment)
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($baselineDb)
+    }
+    $checkPath = Join-Path $root 'check.msi'
+    Copy-Item -LiteralPath $candidate -Destination $checkPath -ErrorAction Stop
+    $check = Invoke-DbMethod $wi OpenDatabase @($checkPath,1)
+    try {
+        Invoke-DbMethod $check ApplyTransform @($change,0) | Out-Null
+        $result = Read-Table $check 'SELECT `Action`,`Sequence` FROM `InstallExecuteSequence`'
+        $deltas = @($schedule.Keys | Where-Object { $schedule[$_] -ne $result[$_] })
+        if ($result.Count -ne $schedule.Count -or $deltas.Count -ne 1 -or
+            $deltas[0] -cne 'RemoveExistingProducts' -or $result.RemoveExistingProducts -ne $seq) {
+            throw 'Unexpected transform'
+        }
+        Write-Host "CONTROL RemoveExistingProducts=$seq after InstallInitialize=$($result.InstallInitialize). Other actions unchanged."
+    } finally {
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($check)
+    }
+    Assert-Payload $candidate $targetHash
+    return $change
 }
-Write-Host 'PASS previous installation, profiles and preferences restored'
+
+$change = New-ScheduleControl
+if (!(Test-Failure 'control' ('TRANSFORMS="{0}"' -f $change))) {
+    throw 'Control failed to restore the previous installation'
+}
+Write-Host 'PASS control rollback restored original product, files, two profiles and settings with no reinstall'
+
+# Retry via the restored updater with its original arguments, without a transform.
+& "$PSHOME\powershell.exe" -NoProfile -File $PSCommandPath -From $From -Retry
+if ($LASTEXITCODE) { throw 'Restored updater failed' }
+$limit = [datetime]::UtcNow.AddSeconds(90)
+do {
+    Start-Sleep -Seconds 2
+    $versions = @(Get-InstalledVersions)
+    $tray = Get-Process -Name DIIISPL -ErrorAction SilentlyContinue | Where-Object Path -eq $exe
+    if ($versions.Count -eq 1 -and $versions[0] -eq $targetMsi -and $tray) { break }
+} while ([datetime]::UtcNow -lt $limit)
+if ($versions.Count -ne 1 -or $versions[0] -ne $targetMsi -or !$tray -or
+    (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -cne $target -or
+    (Get-Snapshot (Split-Path $fixtureFile)) -cne $profiles) {
+    throw 'Normal retry did not retain the profiles or relaunch the new version'
+}
+Read-Profiles
+Write-Host "PASS normal retry $first -> $target through restored updater"
