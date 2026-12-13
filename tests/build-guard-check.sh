@@ -201,6 +201,50 @@ echo '{"status":"preview"}' > "$T/preview.json"
 run_build "$ROOT" "DIIISPL_BUILD_PLAN=$(cygpath -w "$T/preview.json")"
 [ "$RC" -ne 0 ] || fail "10: unreserved build returned success"
 
+# ---- 11. reserved build on Git for Windows, including its LF pipe output ----
+# A disposable one-commit project makes the expected ID independent of release history.
+R="$T/reserved"
+mkdir -p "$R/scripts" "$R/src"
+git -C "$ROOT" archive "$SHA" src scripts installer/sign.cmd licenses LICENSE CHANGELOG.md CHANGELOG.ru.md .gitignore | tar -xf - -C "$R" || exit 1
+cp "$ROOT/scripts/build.cmd" "$R/scripts/build.cmd" || exit 1
+cat > "$R/src/AssemblyInfo.cs" <<'CS'
+using System.Reflection;
+[assembly: AssemblyVersion("0.2.1.0")]
+[assembly: AssemblyFileVersion("0.2.1.0")]
+[assembly: AssemblyInformationalVersion("0.2.1-dev.1")]
+CS
+git -C "$R" init -q -b dev && git -C "$R" add . &&
+  git -C "$R" -c user.name=Fixture -c user.email=test@example.invalid commit -qm fixture || exit 1
+REV=$(git -C "$R" rev-parse HEAD) || exit 1
+cat > "$T/reserved.json" <<JSON
+{"project":"diiispl","family":"0E2BE8B0-FF5F-4590-9D0A-F7D9E6C6BDC1","platformCheck":"msi",
+ "source":"$REV","version":"0.2.1","sourceVersion":"0.2.1","channel":"DEV","stage":"DEV",
+ "status":"reserved","gitCount":1,"buildNumber":42,"revision":1,"buildIdentifier":"002B42a"}
+JSON
+PLAN=$(cygpath -w "$T/reserved.json")
+for ref in dev detached; do
+  if [ "$ref" = detached ]; then git -C "$R" checkout --detach -q "$REV" || exit 1; fi
+  run_build "$R" DIIISPL_CHANNEL=dev "DIIISPL_BUILD_PLAN=$PLAN"
+  [ "$RC" -eq 0 ] && grep -aq 'Identifier = "002B42a"' "$R/src/BuildInfo.g.cs" ||
+    fail "11: valid $ref build refused or lost its ID: $OUT"
+done
+if grep -aq '^exit /b 0' "$M/installer/build-msi.cmd" && ! grep -qi 'nuget' "$M/installer/build-msi.cmd"; then
+  cp "$R/DIIISPL.exe" "$R/.channel" "$M/" && cp "$R/src/AssemblyInfo.cs" "$M/src/" || exit 1
+  msi_sandbox DIIISPL_CHANNEL=dev "DIIISPL_BUILD_PLAN=$PLAN"
+  [ "$RC" -eq 0 ] || fail "11: installer rejected the reserved EXE: $OUT"
+  msi_sandbox DIIISPL_CHANNEL=dev
+  [ "$RC" -ne 0 ] || fail "11: installer accepted the reserved EXE without its plan"
+fi
+git -C "$R" checkout -q -b dev-extra || exit 1
+run_build "$R" DIIISPL_CHANNEL=dev "DIIISPL_BUILD_PLAN=$PLAN"
+[ "$RC" -ne 0 ] && echo "$OUT" | grep -q 'branch does not match' ||
+  fail "11: a branch sharing the channel prefix was accepted"
+git -C "$R" checkout -q dev || exit 1
+echo '// fixture edit' >> "$R/src/AssemblyInfo.cs"
+run_build "$R" DIIISPL_CHANNEL=dev "DIIISPL_BUILD_PLAN=$PLAN"
+[ "$RC" -ne 0 ] && echo "$OUT" | grep -q 'local changes' ||
+  fail "11: dirty source was accepted"
+
 # ---------------------------------------------------------------------------
 if [ "$FAILS" -ne 0 ]; then
   exit 1
