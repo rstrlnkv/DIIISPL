@@ -133,7 +133,8 @@ if ($Upgrade -or $ReadBack -or $Retry) {
 
 
 function Invoke-DbMethod($object, [string]$name, [object[]]$arguments) {
-    $object.GetType().InvokeMember($name,[Reflection.BindingFlags]::InvokeMethod,$null,$object,$arguments)
+    try { $object.GetType().InvokeMember($name,[Reflection.BindingFlags]::InvokeMethod,$null,$object,$arguments) }
+    catch { throw "Database operation $name failed. $($_.Exception.Message)" }
 }
 
 function Read-Table($db, [string]$sql) {
@@ -259,6 +260,33 @@ public static class RollbackProbe {
     [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern IntPtr MsiSetExternalUIW(Handler handler, uint filter, IntPtr context);
     [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiEnableLogW(uint flags, string path, uint attributes);
     [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiInstallProductW(string path, string options);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiOpenDatabaseW(string file, IntPtr mode, out uint db);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiDatabaseOpenViewW(uint db, string sql, out uint view);
+    [DllImport("msi.dll")] static extern uint MsiViewExecute(uint view, uint record);
+    [DllImport("msi.dll")] static extern uint MsiViewClose(uint view);
+    [DllImport("msi.dll")] static extern uint MsiCloseHandle(uint handle);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiDatabaseGenerateTransformW(uint db, uint reference, string file, int r1, int r2);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiCreateTransformSummaryInfoW(uint db, uint reference, string file, int errorConditions, int validation);
+    static void Check(uint code, string step) {
+        if (code != 0) throw new Exception(step + ": " + code);
+    }
+    public static void BuildControl(string published, string scratch, string transform) {
+        uint reference = 0, experiment = 0, view = 0;
+        try {
+            Check(MsiOpenDatabaseW(published, IntPtr.Zero, out reference), "Open original read-only");
+            Check(MsiOpenDatabaseW(scratch, new IntPtr(1), out experiment), "Open scratch");
+            const string sql = "UPDATE `InstallExecuteSequence` SET `Sequence` = 1501 WHERE `Action` = 'RemoveExistingProducts'";
+            Check(MsiDatabaseOpenViewW(experiment, sql, out view), "Open sequence view");
+            Check(MsiViewExecute(view, 0), "Change sequence");
+            Check(MsiViewClose(view), "Close sequence");
+            Check(MsiDatabaseGenerateTransformW(experiment, reference, transform, 0, 0), "Generate control");
+            Check(MsiCreateTransformSummaryInfoW(experiment, reference, transform, 0, 2), "Describe control");
+        } finally {
+            if (view != 0) MsiCloseHandle(view);
+            if (experiment != 0) MsiCloseHandle(experiment);
+            if (reference != 0) MsiCloseHandle(reference);
+        }
+    }
     private static string block, exe;
     public static bool fault, cleared, sawRemoval, sawNewExe;
     public static string error, exception;
@@ -351,24 +379,12 @@ function New-ScheduleControl {
     $change = Join-Path $root 'timing.mst'
     $source = Join-Path $root 'scratch.msi'
     Copy-Item -LiteralPath $candidate -Destination $source -ErrorAction Stop
-    $baselineDb = Invoke-DbMethod $wi OpenDatabase @($candidate,0)
-    $experiment = Invoke-DbMethod $wi OpenDatabase @($source,1)
-    $seq = $schedule.InstallInitialize + 1
-    if ($schedule.Values -contains $seq -or $seq -ge $schedule.ProcessComponents) {
+    $seq = 1501
+    if ($schedule.InstallInitialize -ne 1500 -or $schedule.Values -contains $seq -or $seq -ge $schedule.ProcessComponents) {
         throw 'No space after InstallInitialize'
     }
-    try {
-        $sql = 'UPDATE `InstallExecuteSequence` SET `Sequence` = ' + $seq + ' WHERE `Action` = ''RemoveExistingProducts'''
-        $update = Invoke-DbMethod $experiment OpenView @($sql)
-        Invoke-DbMethod $update Execute @() | Out-Null
-        Invoke-DbMethod $update Close @() | Out-Null
-        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($update)
-        Invoke-DbMethod $experiment GenerateTransform @($baselineDb,$change) | Out-Null
-        Invoke-DbMethod $experiment CreateTransformSummaryInfo @($baselineDb,$change,0,2) | Out-Null
-    } finally {
-        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($experiment)
-        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($baselineDb)
-    }
+    [RollbackProbe]::BuildControl($candidate,$source,$change)
+    Write-Host 'Generated one-action schedule control'
     $checkPath = Join-Path $root 'check.msi'
     Copy-Item -LiteralPath $candidate -Destination $checkPath -ErrorAction Stop
     $check = Invoke-DbMethod $wi OpenDatabase @($checkPath,1)
