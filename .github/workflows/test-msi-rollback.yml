@@ -1,17 +1,17 @@
-name: Bind and validate the tested DEV tag
+name: Publish the verified DIIISPL 0.4.1 DEV prerelease
 on:
   push:
     branches: [ai/diiispl-041-checks]
 permissions: {}
 jobs:
-  tag:
-    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner && github.run_attempt == 1 && github.event.before == '591012736b346f89a3035c6b6c8d67cd1e13de8f'
-    runs-on: windows-2025
-    timeout-minutes: 5
+  publish:
+    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner && github.run_attempt == 1 && github.event.before == '66c8618fbf06c1676e2553d23f247ff0833f662e'
     permissions:
       contents: write
+    runs-on: windows-2025
+    timeout-minutes: 5
     steps:
-      - name: Confirm the draft and create only the new DEV tag
+      - name: Publish the verified draft as a prerelease and keep Stable latest
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -29,7 +29,7 @@ jobs:
           $expected = @('977733b698a4cac0567dc21655eefa8c66959887 refs/tags/v0.1.0','39dcdbc4857cf4674a5305a127dc836792f36cfe refs/tags/v0.1.1','9b595dc3b7c110dd557616620254d771d7aa875b refs/tags/v0.1.3-dev.1','54d4a3ce66bb16a5daeba397f7e1d1ff9544d0a1 refs/tags/v0.1.4-dev.1','b334f754f9648f7b255420adcf1bbeb0399c5d49 refs/tags/v0.2.2-dev.1','d03b84343828aa9345f485b22b9d0a6e644092eb refs/tags/v0.2.3-dev.1','83812f0c1f4026a0ff706e18da66b425582509e5 refs/tags/v0.2.4-dev.1','77471a9201d7ba7c6901e488a8e20e5e8171f5a1 refs/tags/v0.2.4-dev.2','2abab8dd05b9c7c8ef13f10ccf0e9ec87217383c refs/tags/v0.3.0','c351c842c5b9c770a2d974c30cf400a01e5f7caf refs/tags/v0.3.0-dev.1','179e56b0800fa6232d7d2f85ca499c8f8aebec8e refs/tags/v0.3.1-dev.1','09b9bfab74e2199adbf96899e92b6c1f2bc11563 refs/tags/v0.4.0-dev.1','6b0eb0cdcbefb6458447cbfd6a4cdb2335823f58 refs/heads/dev','1980baa2546240a27c42059c72da63e11db05373 refs/heads/beta','1980baa2546240a27c42059c72da63e11db05373 refs/heads/stable','1ac1ea753cacb26baa5a01f56e49609925bb1295 refs/heads/ai/diiispl-msi-rollback')
           $actual = @(git ls-remote --refs https://github.com/rstrlnkv/DIIISPL.git 'refs/tags/*' refs/heads/dev refs/heads/beta refs/heads/stable refs/heads/ai/diiispl-msi-rollback | ForEach-Object { $_ -replace '\s+',' ' })
           if ($LASTEXITCODE) { throw 'Read refs failed' }
-
+          $expected += "$sha refs/tags/$tag"
           if (Compare-Object $actual $expected -CaseSensitive) { throw 'Release or source refs changed' }
           $history = gh api "$api/releases?per_page=100" | ConvertFrom-Json
           if ($LASTEXITCODE -or $history.Count -ne 13 -or @($history | Where-Object draft).Count -ne 1) { throw 'Release list changed' }
@@ -51,28 +51,73 @@ jobs:
           $sig = Get-AuthenticodeSignature -LiteralPath $local
           if ($sig.SignerCertificate.Thumbprint -ne '103850469089DEECC19D0DD6CE1D4DD3307601FA' -or !$sig.TimeStamperCertificate) { throw 'Wrong installer publisher' }
           Write-Host "Verified prior releases, tag set, build source, tests, draft and signed bytes $targetDigest"
-          if ($item.body) { throw 'Unexpected notes in draft' }
-          $new = gh api --method POST "$api/git/refs" -f "ref=refs/tags/$tag" -f "sha=$sha" | ConvertFrom-Json
-          if ($LASTEXITCODE -or $new.ref -cne "refs/tags/$tag" -or $new.object.type -cne 'commit' -or $new.object.sha -ne $sha) { throw 'Verify new tag on GitHub' }
-          Write-Host "TAG $tag $sha"
-  validate:
-    needs: tag
-    runs-on: windows-2022
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: refs/tags/v0.4.1-dev.1
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Validate tag and source metadata
-        shell: pwsh
-        env:
-          DIIISPL_RELEASE_TAG: v0.4.1-dev.1
-        run: |
-          if ((git rev-parse HEAD) -cne '1ac1ea753cacb26baa5a01f56e49609925bb1295' -or (git rev-parse 'HEAD^{tree}') -cne '0828ab8ab55c4b6df1eed2614cd617d927c2468b' -or (git rev-parse 'refs/tags/v0.4.1-dev.1') -cne '1ac1ea753cacb26baa5a01f56e49609925bb1295' -or (git status --porcelain)) { throw 'Unexpected tag checkout' }
-          if ((git rev-parse 'HEAD:.github/workflows/release.yml') -cne 'ce7abcbf87e73b83b4f3507a9c37de19cbcb3b83') { throw 'Unexpected validator' }
-          ./scripts/validate-release-tag.ps1 -Tag $env:DIIISPL_RELEASE_TAG
-          Write-Host 'PASS tag v0.4.1-dev.1 1ac1ea753cacb26baa5a01f56e49609925bb1295'
+          $validator = gh api "$api/actions/runs/49100896914" --jq '{conclusion,head_sha,run_attempt}' | ConvertFrom-Json
+          if ($LASTEXITCODE -or $validator.conclusion -ne 'success' -or $validator.head_sha -ne '66c8618fbf06c1676e2553d23f247ff0833f662e' -or $validator.run_attempt -ne 1) { throw 'Tag validation missing' }
+          $ref = gh api "$api/git/ref/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $ref.ref -cne "refs/tags/$tag" -or $ref.object.type -cne 'commit' -or $ref.object.sha -ne $sha) { throw 'Tag moved' }
+          $body = @'
+          DIIISPL 0.4.1-dev.1 · предварительный выпуск канала Dev
+
+          ## Что нового
+
+          ### Исправлено
+
+          - Если установщик не может записать файлы при обновлении, Windows восстанавливает прежнюю версию DIIISPL. Профили и настройки сохраняются.
+
+          ## Установка и обновление
+
+          В окне «О программе» выберите Dev, проверьте обновления и подтвердите установку. Также можно скачать [установщик x64](https://github.com/rstrlnkv/DIIISPL/releases/download/v0.4.1-dev.1/DIIISPL-0.4.1-dev-x64.msi).
+
+          Если прежнее обновление до 0.4.0-dev.1 завершилось ошибкой и приложение исчезло, запустите установщик 0.4.1-dev.1 вручную. Сохраните имеющиеся профили и настройки.
+
+          Windows может показать предупреждение о самоподписанном сертификате. [Руководство](https://github.com/rstrlnkv/DIIISPL/blob/stable/MANUAL.ru.md)
+
+          <details>
+          <summary>English</summary>
+
+          DIIISPL 0.4.1-dev.1 · Dev channel prerelease
+
+          ## What's new
+
+          ### Fixed
+
+          - If the installer cannot write files during an update, Windows restores the previous version of DIIISPL. Your profiles and settings stay in place.
+
+          ## Installation and upgrading
+
+          Select Dev in “About”, check for updates and confirm the installation. You can also download the [x64 installer](https://github.com/rstrlnkv/DIIISPL/releases/download/v0.4.1-dev.1/DIIISPL-0.4.1-dev-x64.msi).
+
+          If a failed update to 0.4.0-dev.1 left the app missing, run the 0.4.1-dev.1 installer manually. Keep your existing profiles and settings. See the [user manual](https://github.com/rstrlnkv/DIIISPL/blob/stable/MANUAL.md).
+
+          </details>
+
+          **Assets**
+
+          ```
+          sha256 DIIISPL-0.4.1-dev-x64.msi 4ff62f6412bfe7bd95e2510ce15e3d8623a643ff0199915e8d128eb7a953f45a
+          ```
+
+          **What this build is**
+
+          DEV prerelease for users of 0.4.0-dev.1, build 113 (Build ID #004B113a), built from commit 1ac1ea75, merged as commit 6b0eb0cd. Includes rstrlnkv/DIIISPL#9.
+
+          **Known, not fixed here**
+
+          - Windows may show a trust warning for the self-signed certificate. The app checks the publisher thumbprint `103850469089DEECC19D0DD6CE1D4DD3307601FA`.
+          - Manual installation still allows same-version replacement (WiX ICE61). The app only offers a newer installer version.
+          - Rollback tests covered a file write failure and retry on isolated Windows systems with synthetic profiles. They did not cover power loss, physical monitor switching, HDR or taskbar styling.
+          '@
+          $body = $body.Replace([string][char]13,'')
+          function Get-NotesHash([string]$text) {
+            return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text.Replace([string][char]13,'')))).ToLowerInvariant()
+          }
+          if ($item.body -or (Get-NotesHash $body) -cne 'e295052415ac75105621795e884312ac5a202c826cc3b4750d909b71884f5716') { throw 'Check the release text' }
+          $inputFile = Join-Path $env:RUNNER_TEMP 'publish.json'
+          $request = @{target_commitish=$sha; tag_name=$tag; name=$title; body=$body; draft=$false; prerelease=$true; make_latest='false'}
+          [IO.File]::WriteAllText($inputFile, ($request | ConvertTo-Json -Compress))
+          $live = gh api --method PATCH "$api/releases/$releaseId" --input "$inputFile" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $live.id -ne $releaseId -or $live.draft -or !$live.prerelease -or !$live.published_at -or $live.tag_name -cne $tag -or $live.target_commitish -ne $sha -or $live.assets.Count -ne 1 -or $live.assets[0].id -ne $assetId -or $live.assets[0].digest -cne "sha256:$targetDigest" -or (Get-NotesHash $live.body) -cne 'e295052415ac75105621795e884312ac5a202c826cc3b4750d909b71884f5716') { throw 'Verify publication before proceeding' }
+          $latest = gh api "$api/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -or $latest -cne 'v0.3.0') { throw 'Restore stable release policy' }
+          Write-Host "RELEASE $($live.html_url) $($live.id) $($live.prerelease) $targetDigest"
+          Write-Host "Latest $latest"
