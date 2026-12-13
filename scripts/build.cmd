@@ -112,11 +112,17 @@ if not defined SOURCE exit /b 1
 if not defined DIIISPL_BUILD_PLAN goto metadata
 rem A branch alone never selects a distribution channel. A detached checkout
 rem must match the exact commit in the reservation too.
-%GITC% rev-parse --abbrev-ref HEAD | findstr /l /x /c:"%CHANNEL%" /c:"HEAD" >nul
-if errorlevel 1 (
+rem Git emits LF on a pipe. Read a complete line before comparing the ref.
+setlocal DisableDelayedExpansion
+set "BUILDREF="
+for /f "delims=" %%I in ('%GITC% rev-parse --symbolic-full-name HEAD 2^>nul') do set "BUILDREF=%%I"
+setlocal EnableDelayedExpansion
+if not "!BUILDREF!"=="HEAD" if not "!BUILDREF!"=="refs/heads/%CHANNEL%" (
   echo Build refused: branch does not match the reserved channel.
   exit /b 1
 )
+endlocal
+endlocal
 %GITC% diff --quiet "%SOURCE%" --
 if errorlevel 1 (
   echo Build refused: the reserved source has local changes.
