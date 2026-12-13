@@ -39,17 +39,20 @@ $before = (Get-FileHash $exe).Hash
 Resume-Test (Stage) 0
 if ((Get-FileHash $exe).Hash -ne $before) { throw 'Replaced intact version' }
 Write-Host 'PASS canceled update'
+$retry = Stage
+$other = Stage
+$repair = Stage
 $dir = Stage
 [IO.File]::WriteAllBytes("$dir\Update.msi",[byte[]]@(1,2,3))
 [IO.File]::WriteAllBytes($exe,[byte[]]::new((Get-Item $exe).Length))
 Resume-Test $dir 2
 if ($type.GetMethod('Registered',$flags).Invoke($null,@()).ToString() -ne '0.4.0') { throw 'Unexpected installation' }
 Write-Host 'PASS rejected tampered cache'
-$dir = Stage
-$other = Stage
-Resume-Test $dir 0
+Resume-Test $retry 0
 Resume-Test $other 0
 if ($type.GetMethod('Registered',$flags).Invoke($null,@()).ToString() -ne '0.4.1') { throw 'Upgrade failed' }
+[IO.File]::WriteAllBytes((Join-Path $install 'DIIISPL.ExplorerTAP.dll'),[byte[]]@(1,2,3))
+Resume-Test $repair 0
 $expected = (Select-String -Path .\tests\power-cut\lab.ps1 -SimpleMatch 'DIIISPL.exe=73152').Line.Split("'")[1]
 if (($expected -split '\|').Count -ne 5) { throw 'Invalid inventory' }
 foreach ($pair in ($expected -split '\|')) {

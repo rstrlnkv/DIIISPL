@@ -7,7 +7,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
-using System.Threading;
 using Microsoft.Win32;
 
 namespace DIIISPL
@@ -71,6 +70,44 @@ namespace DIIISPL
                 throw new InvalidDataException("Invalid update package.");
         }
 
+        // A canceled update must leave even a locally built installation alone.
+        private static string Snapshot(string folder)
+        {
+            string result = "";
+            foreach (var name in new[] { "DIIISPL.exe", "DIIISPL.ExplorerTAP.dll", "LICENSE.txt", "README.md", "MANUAL.md" })
+            {
+                string path = Path.Combine(folder, name);
+                if (!File.Exists(path)) result += "-";
+                else using (var input = File.OpenRead(path)) result += Hash(input);
+            }
+            return result;
+        }
+
+        // A running Windows executable cannot remove itself. Only retire a signed
+        // helper left alone after Clear, never a pending transaction or a link.
+        private static void RetireHelpers()
+        {
+            if (!Directory.Exists(Root)) return;
+            try
+            {
+                if ((File.GetAttributes(Root) & FileAttributes.ReparsePoint) != 0) return;
+                foreach (string dir in Directory.GetDirectories(Root))
+                {
+                    Guid id;
+                    if (!Guid.TryParseExact(Path.GetFileName(dir), "N", out id) ||
+                        (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) continue;
+                    string path = Path.Combine(dir, "Restore.exe");
+                    if (!File.Exists(path) || Directory.GetFileSystemEntries(dir).Length != 1 ||
+                        (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
+                        Updater.SignatureProblem(path) != null) continue;
+                    File.Delete(path);
+                    Directory.Delete(dir, false);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         // A standalone installation has no MSI registration to recover.
         internal static string Arm(string path, Updater.Release release)
         {
@@ -87,11 +124,15 @@ namespace DIIISPL
             string command = "\"" + helper + "\" " + Switch;
             if (command.Length >= 260 || dir.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Unusable recovery path.");
+            RetireHelpers();
             Directory.CreateDirectory(dir);
             try
             {
                 string cached = Path.Combine(dir, "Update.msi");
                 Copy(Assembly.GetExecutingAssembly().Location, helper);
+                using (var source = File.OpenRead(Assembly.GetExecutingAssembly().Location))
+                using (var copy = File.OpenRead(helper))
+                    if (Hash(source) != Hash(copy)) throw new InvalidDataException();
                 Copy(path, cached);
                 using (var input = File.OpenRead(cached))
                 using (var original = File.OpenRead(path))
@@ -107,6 +148,7 @@ namespace DIIISPL
                         writer.Write(release.Tag);
                         writer.Write(release.Early);
                         writer.Write(Hash(input));
+                        writer.Write(Snapshot(folder));
                         writer.Flush();
                         file.Flush(true);
                     }
@@ -149,9 +191,10 @@ namespace DIIISPL
             if (!File.Exists(exe) || Updater.SignatureProblem(exe) != null ||
                 VersionText.MsiVersion(FileVersionInfo.GetVersionInfo(exe).ProductVersion) != version)
                 return false;
-            foreach (var name in new[] { "README.md", "MANUAL.md" })
-                if (!File.Exists(Path.Combine(folder, name))) return false;
-            return !dev || File.Exists(Path.Combine(folder, "DIIISPL.ExplorerTAP.dll"));
+            foreach (var name in new[] { "LICENSE.txt", "README.md", "MANUAL.md" })
+                if (!File.Exists(Path.Combine(folder, name)) || new FileInfo(Path.Combine(folder, name)).Length == 0) return false;
+            string dll = Path.Combine(folder, "DIIISPL.ExplorerTAP.dll");
+            return !dev || (File.Exists(dll) && Updater.SignatureProblem(dll) == null);
         }
 
         internal static int Resume()
@@ -164,7 +207,7 @@ namespace DIIISPL
                 return 1;
             try
             {
-                string folder, digest;
+                string folder, digest, snapshot;
                 Version previous;
                 var release = new Updater.Release();
                 using (var reader = new BinaryReader(File.OpenRead(Path.Combine(dir, "pending"))))
@@ -174,17 +217,14 @@ namespace DIIISPL
                     release.Tag = reader.ReadString();
                     release.Early = reader.ReadBoolean();
                     digest = reader.ReadString();
+                    snapshot = reader.ReadString();
                 }
                 Version target = VersionText.MsiVersion(release.Tag);
                 Version registered = Registered();
-                if (registered == null || !String.Equals(Folder(), folder, StringComparison.OrdinalIgnoreCase))
-                {
-                    Clear(dir);
-                    return 0;
-                }
-                // Do not turn a successful rollback or intentional uninstall into a retry.
-                if (!NeedsRetry(registered, previous, target, Intact(folder, registered,
-                        registered == target && release.Early), true))
+                bool same = registered != null && String.Equals(Folder(), folder, StringComparison.OrdinalIgnoreCase);
+                bool intact = same && (registered == previous ? snapshot == Snapshot(folder) :
+                    registered == target && Intact(folder, target, release.Early));
+                if (!NeedsRetry(registered, previous, target, intact, same))
                 {
                     Clear(dir);
                     return 0;
