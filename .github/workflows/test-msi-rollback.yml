@@ -1,21 +1,38 @@
-name: Verify Windows Installer rollback
+name: Prepare one signed DIIISPL 0.4.1 DEV draft
 on:
   push:
     branches: [ai/diiispl-041-checks]
-permissions:
-  contents: read
+permissions: {}
 jobs:
-  source:
-    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner
+  prepare:
+    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner && github.run_attempt == 1 && github.event.before == '657c5ab8e0eacd1e8c143eb61d7b1b6e06f64270'
     runs-on: windows-2025
-    timeout-minutes: 8
+    timeout-minutes: 12
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 6b0eb0cdcbefb6458447cbfd6a4cdb2335823f58
+          ref: 1ac1ea753cacb26baa5a01f56e49609925bb1295
           fetch-depth: 0
           persist-credentials: false
-      - name: Confirm the unchanged native library and packaging toolchain
+      - name: Build the exact approved source
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne '1ac1ea753cacb26baa5a01f56e49609925bb1295' -or (git rev-parse 'HEAD^{tree}') -cne '0828ab8ab55c4b6df1eed2614cd617d927c2468b' -or (git status --porcelain)) { throw 'Source checkout' }
+          if ((git rev-list --count HEAD) -ne '113' -or $env:DIIISPL_SIGN_THUMBPRINT -or (Test-Path .\installer\sign.thumbprint)) { throw 'Build environment' }
+          git merge-base --is-ancestor HEAD 6b0eb0cdcbefb6458447cbfd6a4cdb2335823f58
+          if ($LASTEXITCODE -or (git rev-parse '6b0eb0cdcbefb6458447cbfd6a4cdb2335823f58^{tree}') -cne '0828ab8ab55c4b6df1eed2614cd617d927c2468b') { throw 'Check merged tree' }
+          & .\scripts\validate-release-tag.ps1 -Tag 'v0.4.1-dev.1'
+          $planPath = Join-Path $env:RUNNER_TEMP 'version.json'
+          [IO.File]::WriteAllText($planPath,'{"project":"diiispl","family":"0E2BE8B0-FF5F-4590-9D0A-F7D9E6C6BDC1","source":"1ac1ea753cacb26baa5a01f56e49609925bb1295","version":"0.4.1","channel":"DEV","stage":"DEV","revision":1,"buildNumber":113,"buildIdentifier":"004B113a","status":"reserved","gitCount":113,"platformCheck":"msi","sourceVersion":"0.4.1"}')
+          $env:DIIISPL_BUILD_PLAN = $planPath
+          "DIIISPL_BUILD_PLAN=$planPath" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+          & .\scripts\build.cmd dev
+          if ($LASTEXITCODE) { throw 'Release executable build failed' }
+          if ((Get-Item .\DIIISPL.exe).VersionInfo.ProductVersion -cne '0.4.1-dev.1') { throw 'Wrong product version' }
+      - name: Verify native payload and packaging tools
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -41,33 +58,181 @@ jobs:
           $vendor = Get-AuthenticodeSignature $tool
           Write-Host "NuGet tool $($vendor.Status) $($vendor.SignerCertificate.Subject)"
           if ($vendor.Status -ne 'Valid' -or $vendor.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation(,|$)') { throw 'NuGet signature' }
+          if ((Get-FileHash $tool).Hash -cne '92DBED160DDEE0F64B901E907439E021211B428E57C089ECC12FC38DCC4BD9A5') { throw 'NuGet changed' }
           & $tool install WiX -Version 3.14.1 -OutputDirectory installer\wix -ExcludeVersion -NonInteractive -Source https://api.nuget.org/v3/index.json -DirectDownload
           if ($LASTEXITCODE) { throw 'WiX import failed' }
           $packages = @(Get-ChildItem -LiteralPath .\installer\wix\WiX -Filter '*.nupkg')
           if ($packages.Count -ne 1) { throw 'Expected one WiX package' }
+          if ((Get-FileHash $packages[0].FullName).Hash -cne '15D50463C73DCE31FBEA5440AC33AF47E92D54D4188166D207E9E39577B8FE0F') { throw 'WiX changed' }
           & $tool verify $packages[0].FullName -Signatures
           if ($LASTEXITCODE) { throw 'WiX signature' }
           if (Test-Path .\installer\sign.thumbprint) { throw 'Local signing selection' }
           Write-Host ('TOOLS nuget='+(Get-FileHash $tool).Hash+' wix='+(Get-FileHash $packages[0].FullName).Hash)
-      - name: Confirm checkout and both channels
+      - name: Sign the verified DEV executable
+        shell: powershell
+        env:
+          DIIISPL_TEST_HOST: ${{ runner.environment }}
+          SIGN_PFX: ${{ secrets.SIGN_PFX }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:DIIISPL_TEST_HOST -ne 'github-hosted' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_ACTOR -cne 'rstrlnkv') { throw 'Signing scope' }
+          $pin = '103850469089DEECC19D0DD6CE1D4DD3307601FA'
+          $path = (Resolve-Path -LiteralPath 'DIIISPL.exe').Path
+          if ((git rev-parse HEAD) -cne '1ac1ea753cacb26baa5a01f56e49609925bb1295' -or (git rev-parse 'HEAD^{tree}') -cne '0828ab8ab55c4b6df1eed2614cd617d927c2468b' -or (git status --porcelain --untracked-files=no)) { throw 'Unreviewed source' }
+          if (Test-Path .\installer\sign.thumbprint) { throw 'Unexpected signing configuration' }
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2
+          $store = [Security.Cryptography.X509Certificates.X509Store]::new('My','CurrentUser')
+          try {
+            $cert.Import([Convert]::FromBase64String($env:SIGN_PFX),$env:SIGN_PFX_PASSWORD,[Security.Cryptography.X509Certificates.X509KeyStorageFlags]::UserKeySet)
+            $env:SIGN_PFX = $null
+            $env:SIGN_PFX_PASSWORD = $null
+            if (!$cert.HasPrivateKey -or $cert.Thumbprint -cne $pin -or $cert.NotAfter -le [datetime]::Now) { throw 'Signing identity unavailable' }
+            $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+            if (@($store.Certificates | Where-Object Thumbprint -eq $pin).Count) { throw 'Nonempty signing store' }
+            $store.Add($cert)
+            $added = $true
+            $env:DIIISPL_SIGN_THUMBPRINT = $pin
+            & .\installer\sign.cmd $path
+            if ($LASTEXITCODE) { throw 'Signing failed' }
+          } finally {
+            if ($added) { $store.Remove($cert) }
+            $store.Close()
+            $cert.Reset()
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $path
+          if ($signature.SignerCertificate.Thumbprint -cne $pin -or !$signature.TimeStamperCertificate) { throw 'Missing signature or timestamp' }
+          Write-Host ('SIGNED '+[IO.Path]::GetFileName($path)+' '+(Get-FileHash $path).Hash+' '+$signature.SignerCertificate.Thumbprint+' '+$signature.TimeStamperCertificate.Subject)
+      - name: Package the original signed binaries
         shell: powershell
         run: |
-          if ((git rev-parse HEAD) -cne '6b0eb0cdcbefb6458447cbfd6a4cdb2335823f58' -or (git rev-parse 'HEAD^{tree}') -cne '0828ab8ab55c4b6df1eed2614cd617d927c2468b' -or (git status --porcelain)) { throw 'Unexpected checkout' }
-          git rev-list --count HEAD
-          & .\scripts\build.cmd
-          if ($LASTEXITCODE) { throw 'Stable build' }
-          & .\scripts\build.cmd dev
-          if ($LASTEXITCODE) { throw 'Dev build' }
-          foreach ($check in 'version','changelog','updater') {
-            & ".\tests\$check-check.cmd"
-            if ($LASTEXITCODE) { throw "Failed $check checks" }
+          $ErrorActionPreference = 'Stop'
+          if ($env:DIIISPL_SIGN_THUMBPRINT -or (Test-Path .\installer\sign.thumbprint)) { throw 'Packaging must not select a certificate' }
+          $script = [IO.File]::ReadAllText((Resolve-Path .\installer\build-msi.cmd))
+          if ([regex]::Matches($script,' -ExecutionPolicy Bypass').Count -ne 2) { throw 'Packaging source changed' }
+          $local = Join-Path $PWD 'installer\prepare-local.cmd'
+          [IO.File]::WriteAllText($local, $script.Replace(' -ExecutionPolicy Bypass',''),[Text.Encoding]::ASCII)
+          & $local dev
+          if ($LASTEXITCODE) { throw 'Packaging failed' }
+          foreach ($f in 'DIIISPL.exe','DIIISPL.ExplorerTAP.dll') {
+              if ((Get-FileHash $f).Hash -ne (Get-FileHash "installer\obj\stage\$f").Hash) { throw 'Staged file changed' }
           }
-          & .\scripts\validate-release-tag.ps1 -Tag 'v0.4.1-dev.1'
-          & .\tests\about-check.ps1 -ShowDialog
-          if ($LASTEXITCODE) { throw 'About' }
-      - name: Verify build and installer guards
-        shell: bash
+          if (!(Test-Path -LiteralPath DIIISPL-0.4.1-dev-x64.msi)) { throw 'No candidate' }
+      - name: Sign the versioned installer
+        shell: powershell
+        env:
+          DIIISPL_TEST_HOST: ${{ runner.environment }}
+          SIGN_PFX: ${{ secrets.SIGN_PFX }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
         run: |
-          git config --global user.name 'Fixture'
-          git config --global user.email 'fixture@example.invalid'
-          bash -o igncr tests/build-guard-check.sh
+          $ErrorActionPreference = 'Stop'
+          if ($env:DIIISPL_TEST_HOST -ne 'github-hosted' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_ACTOR -cne 'rstrlnkv') { throw 'Signing scope' }
+          $pin = '103850469089DEECC19D0DD6CE1D4DD3307601FA'
+          $path = (Resolve-Path -LiteralPath 'DIIISPL-0.4.1-dev-x64.msi').Path
+          if ((git rev-parse HEAD) -cne '1ac1ea753cacb26baa5a01f56e49609925bb1295' -or (git rev-parse 'HEAD^{tree}') -cne '0828ab8ab55c4b6df1eed2614cd617d927c2468b' -or (git status --porcelain --untracked-files=no)) { throw 'Unreviewed source' }
+          if (Test-Path .\installer\sign.thumbprint) { throw 'Unexpected signing configuration' }
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2
+          $store = [Security.Cryptography.X509Certificates.X509Store]::new('My','CurrentUser')
+          try {
+            $cert.Import([Convert]::FromBase64String($env:SIGN_PFX),$env:SIGN_PFX_PASSWORD,[Security.Cryptography.X509Certificates.X509KeyStorageFlags]::UserKeySet)
+            $env:SIGN_PFX = $null
+            $env:SIGN_PFX_PASSWORD = $null
+            if (!$cert.HasPrivateKey -or $cert.Thumbprint -cne $pin -or $cert.NotAfter -le [datetime]::Now) { throw 'Signing identity unavailable' }
+            $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+            if (@($store.Certificates | Where-Object Thumbprint -eq $pin).Count) { throw 'Nonempty signing store' }
+            $store.Add($cert)
+            $added = $true
+            $env:DIIISPL_SIGN_THUMBPRINT = $pin
+            & .\installer\sign.cmd $path
+            if ($LASTEXITCODE) { throw 'Signing failed' }
+          } finally {
+            if ($added) { $store.Remove($cert) }
+            $store.Close()
+            $cert.Reset()
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $path
+          if ($signature.SignerCertificate.Thumbprint -cne $pin -or !$signature.TimeStamperCertificate) { throw 'Missing signature or timestamp' }
+          Write-Host ('SIGNED '+[IO.Path]::GetFileName($path)+' '+(Get-FileHash $path).Hash+' '+$signature.SignerCertificate.Thumbprint+' '+$signature.TimeStamperCertificate.Subject)
+      - name: Check package identity, content and action order
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Resolve-Path .\DIIISPL-0.4.1-dev-x64.msi).Path
+          $sig = Get-AuthenticodeSignature -LiteralPath $msi
+          $pin = '103850469089DEECC19D0DD6CE1D4DD3307601FA'
+          if ($sig.SignerCertificate.Thumbprint -ne $pin -or !$sig.TimeStamperCertificate) { throw 'Unsigned MSI' }
+          $wi = New-Object -ComObject WindowsInstaller.Installer
+          function Invoke-InstallerMethod($obj,$method,[object[]]$values) {
+            $obj.GetType().InvokeMember($method,[Reflection.BindingFlags]::InvokeMethod,$null,$obj,$values)
+          }
+          function Read-Pairs($db,[string]$sql) {
+            $v = Invoke-InstallerMethod $db OpenView @($sql)
+            Invoke-InstallerMethod $v Execute @() | Out-Null
+            $pairs = @{}
+            while ($rec = Invoke-InstallerMethod $v Fetch @()) {
+              $k = $rec.GetType().InvokeMember('StringData','GetProperty',$null,$rec,@(1))
+              $pairs[$k] = $rec.GetType().InvokeMember('StringData','GetProperty',$null,$rec,@(2))
+            }
+            Invoke-InstallerMethod $v Close @() | Out-Null
+            return $pairs
+          }
+          $db = Invoke-InstallerMethod $wi OpenDatabase @([string]$msi,0)
+          $props = Read-Pairs $db 'SELECT `Property`,`Value` FROM `Property`'
+          $seq = Read-Pairs $db 'SELECT `Action`,`Sequence` FROM `InstallExecuteSequence`'
+          $files = Read-Pairs $db 'SELECT `File`,`FileName` FROM `File`'
+          if ($props.ProductVersion -cne '0.4.1' -or $props.UpgradeCode -ne '{0E2BE8B0-FF5F-4590-9D0A-F7D9E6C6BDC1}' -or
+              $props.ProductCode -eq '{0A5CC8C1-90AB-42BE-BF4F-989B2D094ABD}' -or !$props.ProductCode -or $props.Manufacturer -cne 'Rostislav Strelnikov') { throw 'Wrong installer identity' }
+          if ([int]$seq.RemoveExistingProducts -le [int]$seq.InstallInitialize -or [int]$seq.RemoveExistingProducts -ge [int]$seq.ProcessComponents -or
+              [int]$seq.ProcessComponents -ge [int]$seq.InstallFinalize) { throw 'Incorrect removal sequence' }
+          if (Compare-Object @($files.Keys) @('DIIISPL.exe','DIIISPL.ExplorerTAP.dll','LICENSE.txt','README.md','MANUAL.md')) { throw 'Unexpected payload' }
+          [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
+          $extract = Join-Path $env:RUNNER_TEMP 'current-files'
+          $p = Start-Process -FilePath "$env:WINDIR\system32\msiexec.exe" -ArgumentList ('/a "{0}" /qn /norestart TARGETDIR="{1}"' -f $msi,$extract) -Wait -WindowStyle Hidden -PassThru
+          if ($p.ExitCode) { throw "Extract failed $($p.ExitCode)" }
+          $hashes = @{}
+          foreach ($name in $files.Keys) {
+            $f = @(Get-ChildItem -LiteralPath $extract -File -Recurse -Filter $name)
+            $origin = if ($name -eq 'LICENSE.txt') { 'LICENSE' } else { $name }
+            if ($f.Count -ne 1 -or (Get-FileHash $f[0].FullName).Hash -ne (Get-FileHash $origin).Hash) { throw "Unexpected file $name" }
+            if ($name -match '\.(dll|exe)$') {
+              $signed = Get-AuthenticodeSignature -LiteralPath $f[0].FullName
+              if ($signed.SignerCertificate.Thumbprint -ne $pin -or !$signed.TimeStamperCertificate) { throw 'Unexpected package signer' }
+            }
+            $hashes[$name] = (Get-FileHash $origin).Hash.ToLowerInvariant()
+          }
+          $exe = (Resolve-Path .\DIIISPL.exe).Path
+          $build = [Reflection.Assembly]::ReflectionOnlyLoadFrom($exe).GetType('DIIISPL.BuildInfo',$true)
+          $version = (Get-Item $exe).VersionInfo.ProductVersion
+          $num = $build.GetField('Number').GetRawConstantValue()
+          $id = $build.GetField('Identifier').GetRawConstantValue()
+          $channel = $build.GetField('Channel').GetRawConstantValue()
+          if ($num -cne '113' -or $id -cne '004B113a' -or $channel -cne 'dev' -or $version -cne '0.4.1-dev.1') { throw 'Embedded metadata mismatch' }
+          $record = [ordered]@{package=(Split-Path $msi -Leaf); productCode=$props.ProductCode; family=$props.UpgradeCode; productVersion=$props.ProductVersion; version=$version; channel=$channel; build=$num; identifier=$id; signer=$sig.SignerCertificate.Thumbprint; timestamp=$sig.TimeStamperCertificate.Subject; size=(Get-Item $msi).Length; sha256=(Get-FileHash $msi).Hash.ToLowerInvariant(); initialize=$seq.InstallInitialize; removal=$seq.RemoveExistingProducts; processComponents=$seq.ProcessComponents; finalize=$seq.InstallFinalize; payload=$hashes}
+          $record | ConvertTo-Json -Compress | Set-Content -LiteralPath "$env:RUNNER_TEMP\candidate.json" -Encoding UTF8
+          Write-Host ('VALIDATED '+($record | ConvertTo-Json -Compress))
+      - name: Stage in a new unpublished GitHub draft
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $api = 'repos/rstrlnkv/DIIISPL'
+          $tag = 'v0.4.1-dev.1'
+          $sha = '1ac1ea753cacb26baa5a01f56e49609925bb1295'
+          $pkg = 'DIIISPL-0.4.1-dev-x64.msi'
+          $rec = Get-Content -LiteralPath "$env:RUNNER_TEMP\candidate.json" -Raw | ConvertFrom-Json
+          if ($rec.package -cne $pkg -or (Get-FileHash $pkg).Hash -ne $rec.sha256 -or $rec.identifier -cne '004B113a') { throw 'Candidate changed' }
+          $existing = gh api "$api/releases?per_page=100" --jq '[.[]|{draft,tag_name}]' | ConvertFrom-Json
+          if ($LASTEXITCODE -or $existing.Count -ne 12 -or ($existing | Where-Object draft) -or $existing.tag_name -contains $tag) { throw 'Release list changed' }
+          $refs = git ls-remote --refs origin 'refs/tags/v*' refs/heads/dev
+          if ($LASTEXITCODE -or $refs.Count -ne 13 -or ($refs -match 'refs/tags/v0\.4\.1') -or !($refs -match '^6b0eb0cdcbefb6458447cbfd6a4cdb2335823f58\s+refs/heads/dev$')) { throw 'Refs changed' }
+          $inputFile = Join-Path $env:RUNNER_TEMP 'staging.json'
+          $request = @{target_commitish=$sha; tag_name=$tag; name='DIIISPL 0.4.1-dev.1 (DEV)'; draft=$true; prerelease=$true; make_latest='false'}
+          [IO.File]::WriteAllText($inputFile, ($request | ConvertTo-Json -Compress))
+          $release = gh api --method POST "$api/releases" --input "$inputFile" | ConvertFrom-Json
+          if ($LASTEXITCODE -or !$release.draft -or !$release.prerelease -or $release.tag_name -cne $tag -or $release.target_commitish -ne $sha -or $release.assets.Count -or !$release.id) { throw 'Could not verify draft' }
+          Write-Host "DRAFT $($release.id)"
+          $upload = "https://uploads.github.com/$api/releases/$($release.id)/assets?name=$pkg"
+          $asset = gh api --method POST "$upload" -H 'Content-Type: application/octet-stream' --input "$pkg" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $asset.name -cne $pkg -or $asset.state -ne 'uploaded' -or $asset.size -ne $rec.size -or $asset.digest -cne "sha256:$($rec.sha256)") { throw 'Check draft upload' }
+          Write-Host ('ASSET '+(@{id=$release.id;assetId=$asset.id;name=$asset.name;size=$asset.size;sha256=$rec.sha256} | ConvertTo-Json -Compress))
