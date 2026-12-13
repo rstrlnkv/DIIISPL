@@ -5,12 +5,14 @@ import re
 import signal
 import subprocess
 
-assert os.geteuid() != 0 and os.access("/dev/kvm", os.R_OK | os.W_OK)
+assert os.geteuid() != 0
+kvm = os.access("/dev/kvm", os.R_OK | os.W_OK)
+accel, cpu = ("kvm", "host") if kvm else ("tcg,thread=multi", "max")
 disk = Path("guest.qcow2")
 assert disk.is_file() and not disk.is_symlink()
 identity = disk.stat().st_ino
 command = [
-    "qemu-system-x86_64", "-machine", "pc", "-accel", "kvm", "-cpu", "host",
+    "qemu-system-x86_64", "-machine", "pc", "-accel", accel, "-cpu", cpu,
     "-smp", "2", "-m", "4096", "-nic", "none", "-display", "none", "-monitor", "none",
     "-serial", "stdio", "-no-reboot", "-kernel", "linux", "-initrd", "initrd",
     "-append", "console=ttyS0,115200 rdinit=/init quiet panic=1",
@@ -21,7 +23,7 @@ command = [
 
 def run(phase, previous=None):
     assert disk.stat().st_ino == identity
-    print("Guest", phase, "KVM, 2 vCPU, 4096 MiB, no network", flush=True)
+    print("Guest", phase, accel, "2 vCPU, 4096 MiB, no network", flush=True)
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as vm:
         try:
             signal.alarm(120)
