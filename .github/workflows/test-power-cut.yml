@@ -64,14 +64,7 @@ jobs:
           7z e -ssc- -y install.iso sources/install.wim > /dev/null
           wimlib-imagex info install.wim 2 | tee index.txt
           grep -Eiq 'Server 2025 Standard Evaluation|ServerStandardEval' index.txt
-          grep -Eiq 'Desktop Experience|Installation Type: *Server *
-      - name: Install isolated Windows and cut guest power during signed MSI replacement
-        working-directory: ${{ runner.temp }}/lab
-        run: PHASE=first bash start.sh
-      - name: Cold boot the original disk without setup media and verify before any repairs
-        working-directory: ${{ runner.temp }}/lab
-        run: PHASE=after bash start.sh
- index.txt
+          grep -Eiq 'Desktop Experience|Installation Type: *Server *$' index.txt
       - name: Install isolated Windows and cut guest power during signed MSI replacement
         working-directory: ${{ runner.temp }}/lab
         run: PHASE=first bash start.sh
