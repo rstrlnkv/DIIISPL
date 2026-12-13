@@ -1,0 +1,39 @@
+name: Windows build and offline checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require an unsigned checkout
+        shell: pwsh
+        run: |
+          if ((Test-Path installer/sign.thumbprint) -or $env:DIIISPL_SIGN_THUMBPRINT) { throw 'Signing must be disabled.' }
+      - name: Build both channels and check version, changelog and updater
+        shell: cmd
+        run: |
+          call scripts\build.cmd || exit /b 1
+          call scripts\build.cmd dev || exit /b 1
+          call tests\changelog-check.cmd || exit /b 1
+          call tests\version-check.cmd || exit /b 1
+          call tests\updater-check.cmd || exit /b 1
+      - name: Test build reservations and MSI inputs
+        shell: bash
+        run: bash tests/build-guard-check.sh
+      - name: Test isolated installer preparation
+        shell: pwsh
+        run: python installer/inno/test_candidate.py
+      - name: Validate tool acquisition and package an unsigned Stable MSI
+        shell: cmd
+        run: |
+          call scripts\build.cmd || exit /b 1
+          call installer\build-msi.cmd || exit /b 1
