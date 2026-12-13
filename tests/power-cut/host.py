@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 import re
-import selectors
 import signal
 import socket
 import subprocess
@@ -30,12 +29,12 @@ else:
     saved = json.loads(state.read_text())
     assert [disk.stat().st_dev, disk.stat().st_ino, disk.stat().st_size] == saved["identity"]
 assert disk.is_file() and not disk.is_symlink()
-print("VM", phase, accel, "Q35 SATA, 2 vCPU, RAM 6 GiB, no NIC, no shares, disk inode", disk.stat().st_ino, flush=True)
+print("VM", phase, accel, "Q35 SATA, 3 vCPU, RAM 6 GiB, no NIC, no shares, disk inode", disk.stat().st_ino, flush=True)
 control = phase + ".sock"
 command = [
-    "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu, "-smp", "2", "-m", "6144",
+    "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu, "-smp", "3", "-m", "6144",
     "-uuid", "e341a228-e716-49cc-a9a1-2824b2961d16", "-nic", "none", "-display", "none",
-    "-monitor", "none", "-serial", "stdio", "-qmp", "unix:" + control + ",server=on,wait=off",
+    "-monitor", "none", "-serial", "file:" + phase + ".serial", "-qmp", "unix:" + control + ",server=on,wait=off",
     "-rtc", "base=utc", "-drive", "file=power.raw,if=none,id=os,format=raw,cache=none",
     "-device", "ide-hd,drive=os,bus=ide.0,serial=PowerLab01",
 ]
@@ -63,7 +62,28 @@ def monitor(op, args=None):
         return answer.get("return")
 
 
+def keys(*names):
+    monitor("send-key", {"keys": [{"type": "qcode", "data": key} for key in names], "hold-time": 50})
+    time.sleep(0.14)
+
+
+def start_from_desktop():
+    # Normal Windows Run on the isolated VM only, in case first-logon or RunOnce was deferred.
+    # Both launchers use one-shot files to prevent duplicate invocations.
+    value = r"e:\powerlab.cmd" if first else r"c:\powerlab\observe.cmd"
+    print("Requesting the VM-local test launcher from its desktop", flush=True)
+    keys("meta_l", "r")
+    time.sleep(3)
+    for c in value:
+        if c == ":":
+            keys("shift", "semicolon")
+        else:
+            keys({"\\": "backslash", ".": "dot"}.get(c, c))
+    keys("ret")
+
+
 def status():
+    global desktops
     # No desktop images, passwords or unattended answers leave the temporary guest lab.
     try:
         monitor("screendump", {"filename": str(Path.cwd() / "stage.ppm")})
@@ -76,32 +96,38 @@ def status():
                    "just a moment", "loading", "updates", "getting", "repair", "press any key")
         print("VM progress", int(time.monotonic() - started), "s, allocated MiB", disk.stat().st_blocks // 2048,
               [key for key in markers if key in output], re.findall(r"0x[0-9a-f]{8}|\b\d{1,3}%", output), flush=True)
+        if "server manager" in output and not seen:
+            desktops += 1
+            if desktops == 2:
+                start_from_desktop()
     except Exception as exc:
         print("VM progress read", type(exc).__name__, flush=True)
 
 
 target = "73152b0c47ff8651a9d56067d3c3911a02559e7bb6de6113b2e1c8aefbd1feb7"
 started = time.monotonic()
-limit = started + (1150 if kvm else 7200) * (1 if first else 0.55)
+limit = started + (1800 if kvm else 7200) * (1 if first else 0.42)
 next_check = started + 45
 seen = []
+desktops = 0
+cursor = 0
+serial = Path(phase + ".serial")
 buffer = b""
-with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as vm:
+with subprocess.Popen(command, stdin=subprocess.DEVNULL) as vm:
     try:
-        selector = selectors.DefaultSelector()
-        selector.register(vm.stdout, selectors.EVENT_READ)
         while time.monotonic() < limit:
-            if time.monotonic() > next_check:
+            if time.monotonic() > next_check and "LAB ARMED" not in seen:
                 status()
                 next_check = time.monotonic() + 60
-            if not selector.select(3):
-                if vm.poll() is not None:
-                    raise RuntimeError("VM exited prematurely")
+            if vm.poll() is not None:
+                raise RuntimeError("VM exited prematurely")
+            if not serial.is_file() or serial.stat().st_size == cursor:
+                time.sleep(0.02 if "LAB ARMED" in seen else 0.15)
                 continue
-            block = os.read(vm.stdout.fileno(), 8192)
-            if not block:
-                raise RuntimeError("Serial channel closed prematurely")
-            buffer += block
+            with serial.open("rb") as stream:
+                stream.seek(cursor)
+                buffer += stream.read()
+                cursor = stream.tell()
             while b"\n" in buffer:
                 raw, buffer = buffer.split(b"\n", 1)
                 msg = raw.decode("ascii", "ignore").strip()
@@ -121,7 +147,7 @@ with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
                     sys.exit(0)
                 print(msg[:1400], flush=True)
                 seen.append(msg)
-                if msg.startswith("LAB FAIL") or msg.startswith("LAB EXIT"):
+                if msg.startswith(("LAB FAIL", "LAB EXIT", "LAB STOP")):
                     raise RuntimeError("Guest did not meet the integrity criteria")
                 if not first and msg == "LAB PASS cold boot":
                     assert "LAB START After" in seen and "LAB IDENTITY verified=True initialData=True" in seen

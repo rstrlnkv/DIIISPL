@@ -10,7 +10,8 @@ if ($dry) {
         $env:GITHUB_REPOSITORY -cne 'rstrlnkv/DIIISPL' -or $env:GITHUB_REF -cne 'refs/heads/ai/diiispl-power-cut' -or
         $env:RUNNER_OS -cne 'Windows' -or !$env:RUNNER_TEMP) { throw 'Expected a hosted CI VM' }
 } elseif ($env:COMPUTERNAME -ne 'DIIISPL-LAB' -or $PSScriptRoot -ine 'C:\PowerLab' -or
-    (Get-CimInstance Win32_ComputerSystemProduct).UUID -ine 'e341a228-e716-49cc-a9a1-2824b2961d16') {
+    ((Get-CimInstance Win32_ComputerSystemProduct).UUID -notin @('e341a228-e716-49cc-a9a1-2824b2961d16','28a241e3-16e7-cc49-a9a1-2824b2961d16') -and
+     !(Get-CimInstance Win32_DiskDrive | Where-Object { $_.SerialNumber.Trim() -eq 'PowerLab01' }))) {
     throw 'Expected the disposable offline test VM'
 }
 $root = $PSScriptRoot
@@ -30,8 +31,8 @@ $pin = '103850469089DEECC19D0DD6CE1D4DD3307601FA'
 $flags = [Reflection.BindingFlags]'Static,Public,NonPublic'
 $port = $null
 function Report([string]$message) {
+    Write-Host "LAB $message"
     if ($port) { $port.WriteLine("LAB $message") }
-    else { Write-Host "LAB $message" }
 }
 function Digest([string]$path) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { return 'missing' }
@@ -283,7 +284,7 @@ try {
         @{id=$id;state=$snapshot} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $base -Encoding UTF8
         $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
         if (!(Test-Path $key)) { [void](New-Item $key) }
-        $after = 'powershell.exe -NoProfile -WindowStyle Hidden -File C:\PowerLab\lab.ps1 -Phase After'
+        $after = 'cmd.exe /d /c C:\PowerLab\observe.cmd'
         New-ItemProperty -LiteralPath $key -Name 'PowerLab' -Value $after -PropertyType String | Out-Null
         $once = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\RunOnce')
         $once.Flush()

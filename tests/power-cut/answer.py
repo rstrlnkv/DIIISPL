@@ -57,7 +57,7 @@ xml = rf"""<?xml version="1.0" encoding="utf-8"?>
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <CommandLine>cmd.exe /d /c for %D in (D E F G H I) do if exist %D:\powerlab.cmd call %D:\powerlab.cmd</CommandLine>
+          <CommandLine>cmd.exe /d /c "if exist D:\powerlab.cmd call D:\powerlab.cmd &amp; if exist E:\powerlab.cmd call E:\powerlab.cmd &amp; if exist F:\powerlab.cmd call F:\powerlab.cmd &amp; if exist G:\powerlab.cmd call G:\powerlab.cmd"</CommandLine>
           <Description>Run offline MSI lab</Description>
         </SynchronousCommand>
       </FirstLogonCommands>
@@ -71,8 +71,24 @@ media = Path("seed")
 (media / "Autounattend.xml").write_text(xml, encoding="utf-8")
 (media / "powerlab.cmd").write_text(r"""@echo off
 if /I not "%COMPUTERNAME%"=="DIIISPL-LAB" exit /b 1
-if exist C:\PowerLab exit /b 1
-mkdir C:\PowerLab
-for %%F in (old.msi new.msi lab.ps1) do copy /b "%~dp0%%F" C:\PowerLab\ >nul
-powershell.exe -NoProfile -WindowStyle Hidden -File C:\PowerLab\lab.ps1 -Phase First
+if not exist C:\PowerLab mkdir C:\PowerLab
+if exist C:\PowerLab\started.txt exit /b 1
+echo entered>C:\PowerLab\started.txt
+copy /b "%~dp0old.msi" C:\PowerLab\old.msi >nul
+copy /b "%~dp0new.msi" C:\PowerLab\new.msi >nul
+copy /b "%~dp0lab.ps1" C:\PowerLab\lab.ps1 >nul
+copy /b "%~dp0observe.cmd" C:\PowerLab\observe.cmd >nul
+cd /d C:\PowerLab
+echo LAB LAUNCH>COM1
+powershell.exe -NoProfile -File C:\PowerLab\lab.ps1 -Phase First >C:\PowerLab\first.txt 2>&1
+echo LAB STOP first rc=%ERRORLEVEL%>COM1
+""", newline="\r\n")
+(media / "observe.cmd").write_text(r"""@echo off
+if /I not "%COMPUTERNAME%"=="DIIISPL-LAB" exit /b 1
+if not exist C:\PowerLab\before.json exit /b 1
+if exist C:\PowerLab\observing.txt exit /b 1
+echo entered>C:\PowerLab\observing.txt
+echo LAB OBSERVE>COM1
+powershell.exe -NoProfile -File C:\PowerLab\lab.ps1 -Phase After >C:\PowerLab\after.txt 2>&1
+echo LAB STOP after rc=%ERRORLEVEL%>COM1
 """, newline="\r\n")
