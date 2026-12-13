@@ -1,0 +1,22 @@
+name: Check DIIISPL update recovery
+on:
+  push:
+    branches: [ai/diiispl-power-recovery]
+    paths: ['src/**', 'scripts/**', 'tests/recovery-check.ps1', '.github/workflows/test-update-recovery.yml']
+permissions:
+  contents: read
+jobs:
+  recovery:
+    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - shell: powershell
+        run: |
+          & .\scripts\build.cmd dev
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          & .\tests\recovery-check.ps1

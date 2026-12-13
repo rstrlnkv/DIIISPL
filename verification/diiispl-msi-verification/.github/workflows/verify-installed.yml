@@ -1,0 +1,29 @@
+name: Check installed MSI upgrade
+
+on:
+  push:
+    branches: [ai/diiispl-msi-verification]
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+        from: [dev, stable, legacy]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Verify the installed updater, subscription and profile
+        shell: powershell
+        env:
+          DIIISPL_TEST_HOST: ${{ runner.environment }}
+        run: ./tests/installed-update.ps1 -From ${{ matrix.from }}

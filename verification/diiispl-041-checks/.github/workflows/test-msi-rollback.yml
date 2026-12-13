@@ -1,0 +1,26 @@
+name: Public MSI rollback and retry on two Windows platforms
+on:
+  push:
+    branches: [ai/diiispl-041-checks]
+permissions: {}
+jobs:
+  upgrade:
+    if: github.repository == 'rstrlnkv/DIIISPL' && github.actor == github.repository_owner && github.run_attempt == 1 && github.event.before == 'fbf1cf06b14eac9f57abb7632b2822dc012018b3'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+        from: [current, dev, stable, legacy]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify the public feed, installer rollback and retry
+        shell: powershell
+        env:
+          DIIISPL_TEST_HOST: ${{ runner.environment }}
+        run: ./tests/installed-rollback.ps1 -From ${{ matrix.from }}
