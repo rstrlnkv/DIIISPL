@@ -14,13 +14,24 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-11-arm]
-        from: [dev, stable]
+        from: [dev, stable, legacy]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+
+      - name: Read and verify the exact candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'DIIISPL-0.4.0-dev-x64.msi'
+          gh api -H 'Accept: application/octet-stream' repos/rstrlnkv/DIIISPL/releases/assets/873996606 > $path
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $path).Hash -ne '24c979718c457d7414e071ccab4548657f7e78301eff15e8d87724dde401372a') {
+            throw 'The candidate could not be verified.'
+          }
 
       - name: Verify the installed updater, subscription and profile
         shell: powershell

@@ -1,6 +1,6 @@
 # Run only in a fresh GitHub-hosted Windows VM. Never install on a developer machine.
 param(
-    [Parameter(Mandatory)][ValidateSet('stable','dev')][string]$From,
+    [Parameter(Mandatory)][ValidateSet('stable','dev','legacy')][string]$From,
     [switch]$Upgrade,
     [switch]$Inspect
 )
@@ -21,18 +21,23 @@ $fixtureFile = Join-Path $data 'profiles\Fixture.layout'
 $settings = Join-Path $data 'settings.ini'
 $family = '{0E2BE8B0-FF5F-4590-9D0A-F7D9E6C6BDC1}'
 $pin = '103850469089DEECC19D0DD6CE1D4DD3307601FA'
-$first = if ($From -eq 'dev') { '0.3.0-dev.1' } else { '0.3.0' }
-$firstHash = if ($From -eq 'dev') {
-    '3f147def6cf34b9bcb88ecbb7caa5dc5d426b18daf062f3cf1f4a9376ca76bc2'
-} else {
-    '7ea28ece9af8131e3daa4d3a8e45a679459d509ac5380910b448c420ac90778e'
-}
-$baseMsi = Join-Path $root "DIIISPL-0.3.0-$From-x64.msi"
-$target = '0.3.1-dev.1'
-$targetMsi = '0.3.1'
+$devSource = $From -ne 'stable'
+$feed = if ($devSource) { 'dev' } else { 'stable' }
+$first = @{dev='0.3.1-dev.1'; legacy='0.3.0-dev.1'; stable='0.3.0'}[$From]
+$firstHash = @{
+    dev='6e8e35d5273995773e9ae7e3d0557d340ebd8cd2e5e541c8c11acc4b3bcf20b8'
+    legacy='3f147def6cf34b9bcb88ecbb7caa5dc5d426b18daf062f3cf1f4a9376ca76bc2'
+    stable='7ea28ece9af8131e3daa4d3a8e45a679459d509ac5380910b448c420ac90778e'
+}[$From]
+$firstMsi = $first.Split('-')[0]
+$baseMsi = Join-Path $root "DIIISPL-$firstMsi-$feed-x64.msi"
+$target = '0.4.0-dev.1'
+$targetMsi = '0.4.0'
 $targetName = "DIIISPL-$targetMsi-dev-x64.msi"
-$targetHash = '6e8e35d5273995773e9ae7e3d0557d340ebd8cd2e5e541c8c11acc4b3bcf20b8'
-$build = '104'
+$targetHash = '24c979718c457d7414e071ccab4548657f7e78301eff15e8d87724dde401372a'
+$build = '110'
+$id = '004A110b'
+$path = Join-Path $env:RUNNER_TEMP $targetName
 $wi = New-Object -ComObject WindowsInstaller.Installer
 $flags = [Reflection.BindingFlags]'Static,Public,NonPublic'
 
@@ -97,26 +102,55 @@ if ($Upgrade -or $Inspect) {
             $channel.GetValue($null) -cne 'dev') {
             throw 'Unexpected installed build, version or subscription.'
         }
-        Write-Host "Verified installed $target build $build and retained profile"
+        if ($info.GetField('Channel',$flags).GetRawConstantValue() -cne 'dev' -or
+            $info.GetField('Identifier',$flags).GetRawConstantValue() -cne $id -or
+            $updater.GetMethod('InstalledMsi',$flags).Invoke($null,$null).ToString() -cne $targetMsi) {
+            throw 'The installed MSI and the application metadata disagree.'
+        }
+        foreach ($choice in 'stable','dev') {
+            $channel.SetValue($null, $choice)
+            $checkArgs = [object[]]@([string]$choice,$null)
+            $reply = $updater.GetMethod('Check',$flags).Invoke($null,$checkArgs)
+            if ($reply -or $checkArgs[1]) { throw "Unexpected offer or check failure on $choice" }
+        }
+        Write-Host "Verified installed $target build $build ($id), both feeds and retained profile"
         exit 0
     }
-    if ($channel.GetValue($null) -cne $From) { throw 'Incorrect initial subscription' }
+    if ($channel.GetValue($null) -cne $feed) { throw 'Incorrect initial subscription' }
     $channel.SetValue($null, 'stable')
     $check = $updater.GetMethod('Check',$flags)
     $arguments = [object[]]@('stable',$null)
     $stable = $check.Invoke($null, $arguments)
     if ($null -ne $stable -or $arguments[1]) { throw "Stable check failed or offered DEV $($arguments[1])" }
     $channel.SetValue($null, 'dev')
+    # The unsigned release record is a fixture. The installed client receives the exact signed MSI.
     $arguments = [object[]]@('dev',$null)
-    $offer = $check.Invoke($null, $arguments)
-    if ($null -eq $offer -or !$offer.Early -or $offer.Tag -cne "v$target" -or
-        $offer.FileName -cne $targetName -or $arguments[1]) {
-        throw "Unexpected DEV offer $($offer.Tag) $($arguments[1])"
+    $known = $check.Invoke($null, $arguments)
+    if ($arguments[1] -or ($From -eq 'dev' -and $known) -or
+        ($From -ne 'dev' -and $known.Tag -cne 'v0.3.1-dev.1')) {
+        throw 'Public DEV baseline changed.'
     }
-    Write-Host "Installed updater found $($offer.Tag) only after DEV opt-in"
-    $downloadArgs = [object[]]@($offer,$null)
-    $path = $updater.GetMethod('Download',$flags).Invoke($null,$downloadArgs)
-    if (!$path -or $downloadArgs[1]) { throw "Download failed $($downloadArgs[1])" }
+    Add-Type -AssemblyName System.Web.Extensions
+    $parser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $record = $parser.Serialize(@{
+        tag_name="v$target"; draft=$false; prerelease=$true
+        assets=@(@{name=$targetName; browser_download_url="https://github.com/rstrlnkv/DIIISPL/releases/download/v$target/$targetName"})
+    })
+    $item = $parser.Deserialize($record, [System.Collections.Generic.Dictionary[string,object]])
+    $read = $updater.GetMethod('Read',$flags)
+    $versioning = $app.GetType('DIIISPL.VersionText', $true)
+    if ($read.GetParameters().Length -eq 1) {
+        $offer = $read.Invoke($null,@($item))
+        $newer = $versioning.GetMethod('IsNewer',$flags).Invoke($null,@([string]$offer.Tag,[string]$first))
+    } else {
+        $offer = $read.Invoke($null,@($item,'dev'))
+        $current = $updater.GetProperty('Current',$flags).GetValue($null)
+        $newer = $versioning.GetMethod('IsNewer',$flags).Invoke($null,@($offer.Version,$current))
+    }
+    if (!$newer -or !$offer.Early -or $offer.Tag -cne "v$target" -or $offer.FileName -cne $targetName) {
+        throw 'The installed reader rejected the proposed release metadata.'
+    }
+    Write-Host "Installed updater selected $($offer.Tag) from test metadata on DEV"
     Assert-Payload $path $targetHash
     $invalid = Join-Path $root 'invalid.msi'
     [IO.File]::WriteAllText($invalid,'Invalid installer fixture')
@@ -141,7 +175,7 @@ $source = "https://github.com/rstrlnkv/DIIISPL/releases/download/v$first/" + [IO
 Invoke-WebRequest -UseBasicParsing -Uri $source -OutFile $baseMsi
 Assert-Payload $baseMsi $firstHash
 Invoke-Package $baseMsi ('INSTALLFOLDER="{0}" INSTALLSHORTCUT=0 SHORTCUTCHOSEN=1' -f $install) 'baseline'
-if ((@(Get-InstalledVersions) -join ',') -ne '0.3.0' -or (Get-Item $exe).VersionInfo.ProductVersion -ne $first) {
+if ((@(Get-InstalledVersions) -join ',') -ne $firstMsi -or (Get-Item $exe).VersionInfo.ProductVersion -ne $first) {
     throw 'Baseline installation mismatch.'
 }
 [void][IO.Directory]::CreateDirectory((Split-Path $fixtureFile))
@@ -161,7 +195,7 @@ hz = 60
 primary = 1
 hdr = 1
 '@ | Set-Content -LiteralPath $fixtureFile -Encoding utf8
-@("channel=$From",'language=en','autoswitch=0','trayhint=1') | Set-Content -LiteralPath $settings -Encoding utf8
+@("channel=$feed",'language=en','autoswitch=0','trayhint=1') | Set-Content -LiteralPath $settings -Encoding utf8
 $before = (Get-FileHash -LiteralPath $fixtureFile).Hash
 & "$PSHOME\powershell.exe" -NoProfile -File $PSCommandPath -From $From -Upgrade
 if ($LASTEXITCODE) { throw 'Installed updater failed' }
