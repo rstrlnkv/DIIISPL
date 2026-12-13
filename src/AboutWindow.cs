@@ -28,7 +28,6 @@ namespace DIIISPL
         private readonly Button _stableButton = new Button();
         private readonly Button _devButton = new Button();
         private readonly TextBlock _channelHint = new TextBlock();
-        private readonly TextBlock _badge = new TextBlock();
 
         private Updater.Release _found;      // the release found, if it is newer
         /// <summary>"What's new" under the found-release line — empty and invisible until something is found.</summary>
@@ -112,7 +111,7 @@ namespace DIIISPL
             return image;
         }
 
-        /// <summary>The name and, if the channel is early, a label beside it.</summary>
+        /// <summary>The installed build keeps its label when the user changes feeds.</summary>
         private UIElement NameRow()
         {
             var row = new StackPanel();
@@ -127,11 +126,15 @@ namespace DIIISPL
             name.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(name);
 
-            _badge.Text = "DEV";
-            _badge.FontSize = 11;
-            _badge.FontWeight = FontWeights.SemiBold;
-            _badge.Foreground = (Brush)Application.Current.Resources["AccentText"];
-            _badge.VerticalAlignment = VerticalAlignment.Center;
+            string label = Text.BuildBadge(BuildInfo.Channel);
+            if (label == null) return row;
+
+            var badge = new TextBlock();
+            badge.Text = label;
+            badge.FontSize = 11;
+            badge.FontWeight = FontWeights.SemiBold;
+            badge.Foreground = (Brush)Application.Current.Resources["AccentText"];
+            badge.VerticalAlignment = VerticalAlignment.Center;
 
             var badgeBox = new Border();
             badgeBox.Background = (Brush)Application.Current.Resources["Accent"];
@@ -139,10 +142,8 @@ namespace DIIISPL
             badgeBox.Padding = new Thickness(9, 3, 9, 4);
             badgeBox.Margin = new Thickness(10, 6, 0, 0);
             badgeBox.VerticalAlignment = VerticalAlignment.Center;
-            badgeBox.Child = _badge;
+            badgeBox.Child = badge;
             row.Children.Add(badgeBox);
-
-            _badge.Tag = badgeBox;   // hidden and shown together with the frame
             return row;
         }
 
@@ -168,7 +169,8 @@ namespace DIIISPL
 
             // The full version (with -dev.N) is longer than "0.2.4", so it gets a smaller size.
             Add(grid, 0, Updater.DisplayText, Text.AboutVersion, 18);
-            Add(grid, 1, BuildInfo.Number, Text.AboutBuild, 22);
+            string build = string.IsNullOrEmpty(BuildInfo.Identifier) ? BuildInfo.Number : BuildInfo.Identifier;
+            Add(grid, 1, build, Text.AboutBuild, 22);
             Add(grid, 2, profiles.ToString(), Text.AboutProfiles, 22);
 
             var card = new Border();
@@ -182,14 +184,15 @@ namespace DIIISPL
         private static void Add(Grid grid, int column, string value, string caption, double size)
         {
             var box = new StackPanel();
-            box.HorizontalAlignment = HorizontalAlignment.Center;
+            box.Margin = new Thickness(3, 0, 3, 0);
 
             var big = new TextBlock();
             big.Text = value;
             big.FontSize = size;
             big.FontWeight = FontWeights.SemiBold;
             big.HorizontalAlignment = HorizontalAlignment.Center;
-            box.Children.Add(big);
+            // A long build ID must fit its column, including the last revision letter.
+            box.Children.Add(new Viewbox { Height = 30, StretchDirection = StretchDirection.DownOnly, Child = big });
 
             var small = new TextBlock();
             small.Text = caption;
@@ -276,13 +279,13 @@ namespace DIIISPL
             switcher.Orientation = Orientation.Horizontal;
             Grid.SetColumn(switcher, 1);
 
-            _stableButton.Content = "Stable";
+            _stableButton.Content = Text.ChannelStable;
             _stableButton.Height = 30;
             _stableButton.MinWidth = 96;
             _stableButton.Click += delegate { SetChannel(Settings.Stable); };
             switcher.Children.Add(_stableButton);
 
-            _devButton.Content = "Dev";
+            _devButton.Content = Text.ChannelDev;
             _devButton.Height = 30;
             _devButton.MinWidth = 76;
             _devButton.Margin = new Thickness(6, 0, 0, 0);
@@ -462,7 +465,7 @@ namespace DIIISPL
         // ---------------------------------------------------------------- update
         private void SetChannel(string channel)
         {
-            if (Settings.Channel == channel) return;
+            if (_busy || Settings.Channel == channel) return;
             Settings.Channel = channel;
             _found = null;
             ShowChannel();
@@ -481,26 +484,24 @@ namespace DIIISPL
             _channelHint.Text = dev
                 ? Text.ChannelDevHint
                 : Text.ChannelStableHint;
-
-            // The label speaks about the build itself, not the chosen channel: the channel is
-            // "what to send next", and the label answers "what do I have now".
-            // While it showed the channel choice, it repeated the neighbouring buttons.
-#if DEV
-            ((UIElement)_badge.Tag).Visibility = Visibility.Visible;
-#else
-            ((UIElement)_badge.Tag).Visibility = Visibility.Collapsed;
-#endif
         }
 
         /// <summary>Normal view: when checked and the "Check now" button.</summary>
         private void ShowIdle()
         {
-            _busy = false;
+            SetBusy(false);
             _updateStatus.Text = Updater.Ago(Settings.LastCheck);
             ShowHighlights(null);
             _updateStatus.Foreground = (Brush)Application.Current.Resources["TextSec"];
             _updateAction.Content = Text.CheckButton;
-            _updateAction.IsEnabled = true;
+            _updateAction.Style = (Style)Application.Current.Resources["Btn"];
+        }
+
+        private void SetBusy(bool busy)
+        {
+            // A response from the previous feed must never enable its Update button.
+            _busy = busy;
+            _stableButton.IsEnabled = _devButton.IsEnabled = _updateAction.IsEnabled = !busy;
         }
 
         /// <summary>
@@ -559,8 +560,7 @@ namespace DIIISPL
 
         private void StartCheck()
         {
-            _busy = true;
-            _updateAction.IsEnabled = false;
+            SetBusy(true);
             Say(Text.Checking, false);
 
             string channel = Settings.Channel;
@@ -570,8 +570,8 @@ namespace DIIISPL
                 Updater.Release release = Updater.Check(channel, out error);
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    _busy = false;
-                    _updateAction.IsEnabled = true;
+                    SetBusy(false);
+                    if (channel != Settings.Channel) { ShowChannel(); ShowIdle(); return; }
                     if (error != null)
                     {
                         Say(error, true);
@@ -612,8 +612,7 @@ namespace DIIISPL
                 if (warn.ShowDialog() != true) return;
             }
 #endif
-            _busy = true;
-            _updateAction.IsEnabled = false;
+            SetBusy(true);
             Say(Text.Downloading, false);
 
             ThreadPool.QueueUserWorkItem(delegate
@@ -624,18 +623,16 @@ namespace DIIISPL
                 {
                     if (file == null)
                     {
-                        _busy = false;
-                        _updateAction.IsEnabled = true;
+                        SetBusy(false);
                         _updateAction.Content = Text.AgainButton;
                         Say(error, true);
                         return;
                     }
 
                     string problem;
-                    if (!Updater.Install(file, out problem))
+                    if (!Updater.Install(file, release, out problem))
                     {
-                        _busy = false;
-                        _updateAction.IsEnabled = true;
+                        SetBusy(false);
                         Say(problem, true);
                         return;
                     }

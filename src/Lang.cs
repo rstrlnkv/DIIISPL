@@ -177,6 +177,7 @@ namespace DIIISPL
             d["upd.unreachable"] = "could not reach GitHub";
             d["upd.listUnreadable"] = "could not read the release list";
             d["upd.noInstaller"] = "this release has no installer attached";
+            d["upd.mismatch"] = "the installer or the installed version could not be verified — check for updates again";
             d["upd.badLink"] = "the installer link does not point where it should";
             d["upd.downloadFailed"] = "could not download the installer";
             d["upd.saveFailed"] = "could not save the installer — check the free disk space";
@@ -318,6 +319,10 @@ namespace DIIISPL
             d["about.author"] = "Author";
             d["about.authorName"] = "Rostislav Strelnikov";
             d["about.channel"] = "Update channel";
+            d["about.channelStable"] = "Stable";
+            d["about.channelDev"] = "Dev";
+            d["about.badgeDev"] = "DEV";
+            d["about.badgeBeta"] = "BETA";
             d["about.language"] = "Language";
             d["about.whatsNew"] = "What’s new";
             d["changelog.yours"] = "you have this one";
@@ -522,6 +527,7 @@ namespace DIIISPL
             d["upd.unreachable"] = "не удалось связаться с GitHub";
             d["upd.listUnreadable"] = "не удалось прочитать список выпусков";
             d["upd.noInstaller"] = "к этому выпуску не приложен установщик";
+            d["upd.mismatch"] = "не удалось проверить установщик или установленную версию — проверьте обновления ещё раз";
             d["upd.badLink"] = "ссылка на установщик ведёт не туда, куда должна";
             d["upd.downloadFailed"] = "не удалось скачать установщик";
             d["upd.saveFailed"] = "не удалось сохранить установщик — проверьте место на диске";
@@ -666,6 +672,10 @@ namespace DIIISPL
             d["about.author"] = "Автор";
             d["about.authorName"] = "Ростислав Стрельников";
             d["about.channel"] = "Канал обновлений";
+            d["about.channelStable"] = "Stable";
+            d["about.channelDev"] = "Dev";
+            d["about.badgeDev"] = "DEV";
+            d["about.badgeBeta"] = "BETA";
             d["about.language"] = "Язык";
             d["about.whatsNew"] = "Что нового";
             d["changelog.yours"] = "сейчас у вас";

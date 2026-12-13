@@ -174,7 +174,8 @@ namespace DIIISPL
 
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    Balloon(Text.NewVersionBalloon(version), Forms.ToolTipIcon.Info);
+                    if (channel == Settings.Channel)
+                        Balloon(Text.NewVersionBalloon(version), Forms.ToolTipIcon.Info);
                 }));
             });
         }

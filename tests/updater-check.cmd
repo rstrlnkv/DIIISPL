@@ -1,6 +1,5 @@
 @echo off
-rem Checks the pure update-version text logic (VersionText.cs): parsing, newer-than, display cut.
-rem Compiles only VersionText.cs and the check; touches no monitors, no network.
+rem Run the version and GitHub feed checks with synthetic data only.
 setlocal
 set NETDIR=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
 if not exist "%NETDIR%\csc.exe" set NETDIR=%WINDIR%\Microsoft.NET\Framework\v4.0.30319
@@ -11,7 +10,10 @@ if not exist "%NETDIR%\csc.exe" (
 
 "%NETDIR%\csc.exe" /nologo /target:exe /codepage:65001 ^
   /out:"%~dp0updater-check.exe" ^
-  "%~dp0..\src\VersionText.cs" "%~dp0UpdaterCheck.cs"
+  /r:System.Web.Extensions.dll /r:Microsoft.CSharp.dll ^
+  "%~dp0..\src\VersionText.cs" "%~dp0..\src\Updater.cs" "%~dp0..\src\Native.cs" ^
+  "%~dp0..\src\Settings.cs" "%~dp0..\src\Lang.cs" "%~dp0..\src\LangFile.cs" ^
+  "%~dp0..\src\Text.cs" "%~dp0..\src\Changelog.cs" "%~dp0UpdaterCheck.cs"
 if errorlevel 1 exit /b 1
 
 "%~dp0updater-check.exe"

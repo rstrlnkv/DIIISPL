@@ -86,25 +86,19 @@ namespace DIIISPL
             }
         }
 
-        /// <summary>
-        /// Full version for display, with the -dev.N suffix: the ProductVersion of the exe,
-        /// which csc fills from AssemblyInformationalVersion (version-check forbids a missing or
-        /// empty attribute). Falls back to CurrentText if the version cannot be read.
-        /// </summary>
-        public static string DisplayText
+        // Keep the installed version intact for comparison even if its presentation changes.
+        private static string InstalledVersion
         {
             get
             {
-                try
-                {
-                    string v = FileVersionInfo.GetVersionInfo(
-                        Assembly.GetExecutingAssembly().Location).ProductVersion;
-                    v = VersionText.Display(v);
-                    if (!string.IsNullOrEmpty(v)) return v;
-                }
-                catch { }
-                return CurrentText;
+                var attribute = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+                return attribute == null ? null : attribute.InformationalVersion;
             }
+        }
+
+        public static string DisplayText
+        {
+            get { return VersionText.Display(InstalledVersion) ?? CurrentText; }
         }
 
         // ------------------------------------------------------------------ checking
@@ -118,40 +112,15 @@ namespace DIIISPL
             error = null;
             try
             {
-                string json = Fetch("https://api.github.com/repos/" + Owner + "/" + Repo +
-                                    "/releases?per_page=20");
-                var releases = new JavaScriptSerializer().Deserialize<List<Dictionary<string, object>>>(json);
-                if (releases == null) { error = Text.GitHubGibberish; return null; }
-
-                Release best = null;
-                bool skippedEarly = false;
-                foreach (var item in releases)
-                {
-                    Release r = Read(item);
-                    if (r == null) continue;
-                    if (Truthy(item, "draft")) continue;
-                    // the Stable channel is not offered Dev builds
-                    if (r.Early && channel != Settings.Dev) { skippedEarly = true; continue; }
-                    if (best == null || VersionText.IsNewer(r.Tag, best.Tag)) best = r;
-                }
-
-                // The mark is set even when no suitable release was found:
-                // there was a connection, a reply came — the check took place. It used to
-                // be set only on a find, and on an empty channel the "when it was
-                // checked" line never changed.
+                Version installed = InstalledMsi();
+                if (installed == null) { error = Text.InstallerMismatch; return null; }
+                Release best = SelectRelease(channel, InstalledVersion, installed,
+                    page => Fetch("https://api.github.com/repos/" + Owner + "/" + Repo +
+                                  "/releases?per_page=" + PageSize + "&page=" + page), out error);
+                // An empty but valid feed still counts as a successful check.
+                if (channel != Settings.Channel) return null;
                 Settings.LastCheck = DateTime.UtcNow;
-                if (best == null)
-                {
-                    // "No releases" and "there are some, but only pre-releases" are different
-                    // things, and otherwise the second one suggests pressing "Again" on something that
-                    // will not change.
-                    error = skippedEarly
-                        ? Text.OnlyPrereleases
-                        : Text.NoReleasesYet;
-                    return null;
-                }
-                // DisplayText, not Current: Current is the FileVersion, which has no -dev.N.
-                return VersionText.IsNewer(best.Tag, DisplayText) ? best : null;
+                return best;
             }
             catch (WebException ex)
             {
@@ -170,12 +139,46 @@ namespace DIIISPL
             }
         }
 
+        private const int PageSize = 20;
+
+        internal static Release SelectRelease(string channel, string current, Version installed,
+            Func<int, string> fetch, out string error)
+        {
+            error = null;
+            Release best = null;
+            bool skippedEarly = false;
+            var serializer = new JavaScriptSerializer();
+            for (int page = 1; ; page++)
+            {
+                var releases = serializer.Deserialize<object[]>(fetch(page));
+                if (releases == null) throw new InvalidDataException();
+                foreach (object item in releases)
+                {
+                    Release r = Read(item as Dictionary<string, object>);
+                    if (r == null) continue;
+                    if (r.Early && channel != Settings.Dev) { skippedEarly = true; continue; }
+                    if (best == null || VersionText.IsNewer(r.Tag, best.Tag)) best = r;
+                }
+                if (releases.Length < PageSize) break;
+            }
+            if (best == null)
+            {
+                error = skippedEarly ? Text.OnlyPrereleases : Text.NoReleasesYet;
+                return null;
+            }
+            return VersionText.CanUpgrade(best.Tag, current, installed) ? best : null;
+        }
+
         private static Release Read(Dictionary<string, object> item)
         {
+            object draft, early;
+            if (item == null || !item.TryGetValue("draft", out draft) || !(draft is bool) || (bool)draft ||
+                !item.TryGetValue("prerelease", out early) || !(early is bool)) return null;
             string tag = Field(item, "tag_name");
-            bool prerelease = Truthy(item, "prerelease");
+            bool prerelease = (bool)early;
             string expectedName = VersionText.InstallerName(tag, prerelease);
-            if (expectedName == null) return null;
+            // The bridge understands beta ordering, but there is no Beta distribution.
+            if (expectedName == null || tag.Contains("-beta.")) return null;
 
             var r = new Release();
             r.Tag = tag;
@@ -188,7 +191,7 @@ namespace DIIISPL
             object assets;
             if (item.TryGetValue("assets", out assets))
             {
-                var list = assets as System.Collections.ArrayList;
+                var list = assets as System.Collections.IList;
                 if (list != null)
                 {
                     foreach (object a in list)
@@ -219,6 +222,11 @@ namespace DIIISPL
             if (release == null || string.IsNullOrEmpty(release.FileUrl))
             {
                 error = Text.NoInstallerAttached;
+                return null;
+            }
+            if (release.Early && Settings.Channel != Settings.Dev)
+            {
+                error = Text.InstallerMismatch;
                 return null;
             }
 
@@ -442,11 +450,66 @@ namespace DIIISPL
         }
 
         // ------------------------------------------------------------------ installation
+        private const string UpgradeCode = "{" + VersionText.MsiFamily + "}";
+
+        private static Version InstalledMsi()
+        {
+            // A standalone copy can run alongside a newer installation of either variant.
+            Version highest = VersionText.MsiVersion(InstalledVersion);
+            if (highest == null) return null;
+            try
+            {
+                dynamic installer = Activator.CreateInstance(Type.GetTypeFromProgID("WindowsInstaller.Installer", true));
+                foreach (string product in installer.RelatedProducts[UpgradeCode])
+                {
+                    string value = installer.ProductInfo[product, "VersionString"];
+                    Version version = VersionText.MsiVersion(value);
+                    if (version == null || version.ToString() != value) return null;
+                    if (version > highest) highest = version;
+                }
+                return highest;
+            }
+            catch { return null; }
+        }
+
+        private static string ReadValue(dynamic database, string sql)
+        {
+            dynamic view = database.OpenView(sql);
+            try
+            {
+                view.Execute();
+                dynamic row = view.Fetch();
+                if (row == null) return null;
+                try { return row.StringData[1]; }
+                finally { Marshal.ReleaseComObject(row); }
+            }
+            finally { view.Close(); Marshal.ReleaseComObject(view); }
+        }
+
+        // The signed database, not the download name, identifies the package.
+        internal static bool MatchesPackage(string path, Release release)
+        {
+            dynamic installer = Activator.CreateInstance(Type.GetTypeFromProgID("WindowsInstaller.Installer", true));
+            dynamic database = installer.OpenDatabase(path, 0);
+            try
+            {
+                string family = ReadValue(database, "SELECT Value FROM Property WHERE Property = 'UpgradeCode'");
+                string version = ReadValue(database, "SELECT Value FROM Property WHERE Property = 'ProductVersion'");
+                Version expected = VersionText.MsiVersion(release.Tag);
+                if (!string.Equals(family, UpgradeCode, StringComparison.OrdinalIgnoreCase) ||
+                    expected == null || version != expected.ToString() ||
+                    ReadValue(database, "SELECT File FROM File WHERE File = 'DIIISPL.exe'") == null) return false;
+                bool dev = ReadValue(database, "SELECT File FROM File WHERE File = 'DIIISPL.ExplorerTAP.dll'") != null;
+                return dev == release.Early;
+            }
+            finally { Marshal.ReleaseComObject(database); }
+        }
+
         /// <summary>
         /// Launch the installer and exit. From there it takes over: closes this copy,
         /// replaces the files and starts the program again.
         /// </summary>
-        public static bool Install(string msiPath, out string error)
+        public static bool Install(string msiPath, Release release, out string error)
         {
             error = null;
 
@@ -455,6 +518,16 @@ namespace DIIISPL
             // succeed — and the installer gets the person's full trust, and one
             // extra second here is cheaper than a foreign package with system rights.
             string wrong = SignatureProblem(msiPath);
+            if (wrong == null)
+            {
+                try
+                {
+                    if ((release.Early && Settings.Channel != Settings.Dev) ||
+                        !VersionText.CanUpgrade(release.Tag, InstalledVersion, InstalledMsi()) ||
+                        !MatchesPackage(msiPath, release)) wrong = Text.InstallerMismatch;
+                }
+                catch { wrong = Text.InstallerMismatch; }
+            }
             if (wrong != null)
             {
                 Unhold();
@@ -555,12 +628,6 @@ namespace DIIISPL
         {
             object v;
             return map.TryGetValue(key, out v) && v != null ? v.ToString() : null;
-        }
-
-        private static bool Truthy(Dictionary<string, object> map, string key)
-        {
-            object v;
-            return map.TryGetValue(key, out v) && v is bool && (bool)v;
         }
 
         /// <summary>"just now", "5 min ago", "3 days ago" — for the last-check line.</summary>

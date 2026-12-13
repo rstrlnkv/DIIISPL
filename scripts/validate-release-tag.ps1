@@ -7,7 +7,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $number = '(?:0|[1-9][0-9]*)'
-$pattern = "\Av(?<version>(?<base>$number\.$number\.$number)(?:-(?<kind>dev|alpha|beta)\.$number)?)\z"
+# Beta ordering is understood by the updater, but no Beta package is published.
+$pattern = "\Av(?<version>(?<base>$number\.$number\.$number)(?:-(?<kind>dev|alpha)\.[1-9][0-9]*)?)\z"
 $match = [regex]::Match($Tag, $pattern)
 if (!$match.Success) {
     throw "Unsupported release tag: $Tag"

@@ -15,7 +15,10 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyCopyright("© 2026 Rostislav Strelnikov. GNU GPL v3 or later")]
 [assembly: AssemblyVersion("0.3.1.0")]
 [assembly: AssemblyFileVersion("0.3.1.0")]
-// The full version with its -dev.N suffix, shown on the About screen. release.yml checks
-// that it equals the whole release tag.
+// A local Stable build from a development tree must not inherit its Dev suffix.
+#if STABLE
+[assembly: AssemblyInformationalVersion(DIIISPL.BuildInfo.BaseVersion)]
+#else
 [assembly: AssemblyInformationalVersion("0.3.1-dev.1")]
+#endif
 [assembly: ComVisible(false)]

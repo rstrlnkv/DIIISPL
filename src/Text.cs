@@ -344,6 +344,7 @@ namespace DIIISPL
         public static string GitHubUnreachable { get { return G("upd.unreachable"); } }
         public static string ReleaseListUnreadable { get { return G("upd.listUnreadable"); } }
         public static string NoInstallerAttached { get { return G("upd.noInstaller"); } }
+        public static string InstallerMismatch { get { return G("upd.mismatch"); } }
         public static string BadDownloadLink { get { return G("upd.badLink"); } }
         public static string DownloadFailed { get { return G("upd.downloadFailed"); } }
         public static string SaveFailed { get { return G("upd.saveFailed"); } }
@@ -492,6 +493,14 @@ namespace DIIISPL
         public static string AboutAuthor { get { return G("about.author"); } }
         public static string AboutAuthorName { get { return G("about.authorName"); } }
         public static string AboutChannel { get { return G("about.channel"); } }
+        public static string ChannelStable { get { return G("about.channelStable"); } }
+        public static string ChannelDev { get { return G("about.channelDev"); } }
+        public static string BuildBadge(string channel)
+        {
+            if (channel == "dev") return G("about.badgeDev");
+            if (channel == "beta") return G("about.badgeBeta");
+            return null;
+        }
         public static string AboutLanguage { get { return G("about.language"); } }
         public static string WhatsNew { get { return G("about.whatsNew"); } }
         public static string AboutLicenses { get { return G("about.licenses"); } }

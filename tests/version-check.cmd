@@ -12,7 +12,8 @@ if not exist "%NETDIR%\csc.exe" (
 
 "%NETDIR%\csc.exe" /nologo /target:exe /codepage:65001 ^
   /out:"%~dp0version-check.exe" ^
-  "%~dp0VersionCheck.cs"
+  /main:DIIISPL.VersionCheck /r:System.Web.Extensions.dll ^
+  "%~dp0VersionCheck.cs" "%~dp0..\scripts\BuildMetadata.cs" "%~dp0..\src\VersionText.cs"
 if errorlevel 1 exit /b 1
 
 "%~dp0version-check.exe"
