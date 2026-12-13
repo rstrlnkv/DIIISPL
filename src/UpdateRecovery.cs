@@ -149,6 +149,9 @@ namespace DIIISPL
                         writer.Write(release.Early);
                         writer.Write(Hash(input));
                         writer.Write(Snapshot(folder));
+                        using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                        using (var app = machine.OpenSubKey(@"SOFTWARE\DIIISPL"))
+                            writer.Write(app.GetValue("StartMenuShortcut") != null);
                         writer.Flush();
                         file.Flush(true);
                     }
@@ -197,6 +200,25 @@ namespace DIIISPL
             return !dev || (File.Exists(dll) && Updater.SignatureProblem(dll) == null);
         }
 
+        // A crash can also persist removal of the old registration. An empty
+        // directory is not evidence of a crash: respect deliberate uninstall.
+        private static bool InterruptedCopy(string folder, Version target, string package)
+        {
+            string exe = Path.Combine(folder, "DIIISPL.exe");
+            if (!File.Exists(exe) || File.Exists(Path.Combine(folder, "README.md")) ||
+                (File.GetAttributes(exe) & FileAttributes.ReparsePoint) != 0) return false;
+            using (var input = File.OpenRead(exe))
+            {
+                if (input.Length == 0 || input.Length != Updater.ProgramSize(package)) return false;
+                if (Updater.SignatureProblem(exe) == null)
+                    return VersionText.MsiVersion(FileVersionInfo.GetVersionInfo(exe).ProductVersion) == target;
+                // NTFS can persist the new length before the file contents.
+                int b;
+                while ((b = input.ReadByte()) != -1) if (b != 0) return false;
+                return true;
+            }
+        }
+
         internal static int Resume()
         {
             string helper = Assembly.GetExecutingAssembly().Location;
@@ -208,6 +230,7 @@ namespace DIIISPL
             try
             {
                 string folder, digest, snapshot;
+                bool shortcut;
                 Version previous;
                 var release = new Updater.Release();
                 using (var reader = new BinaryReader(File.OpenRead(Path.Combine(dir, "pending"))))
@@ -218,13 +241,21 @@ namespace DIIISPL
                     release.Early = reader.ReadBoolean();
                     digest = reader.ReadString();
                     snapshot = reader.ReadString();
+                    shortcut = reader.ReadBoolean();
                 }
                 Version target = VersionText.MsiVersion(release.Tag);
                 Version registered = Registered();
-                bool same = registered != null && String.Equals(Folder(), folder, StringComparison.OrdinalIgnoreCase);
+                string current = Folder();
+                if (folder.Length <= 3 || folder[1] != ':' || folder[2] != '\\' ||
+                    folder.IndexOf('"') >= 0 || folder.EndsWith("\\") ||
+                    !String.Equals(Path.GetFullPath(folder), folder, StringComparison.OrdinalIgnoreCase)) return 1;
+                bool same = String.Equals(current, folder, StringComparison.OrdinalIgnoreCase);
+                bool missing = (current == null || same) && (registered == null || current == null) &&
+                    (registered == null || registered == previous || registered == target) &&
+                    target != null && target > previous && File.Exists(Path.Combine(folder, "DIIISPL.exe"));
                 bool intact = same && (registered == previous ? snapshot == Snapshot(folder) :
                     registered == target && Intact(folder, target, release.Early));
-                if (!NeedsRetry(registered, previous, target, intact, same))
+                if (!missing && !NeedsRetry(registered, previous, target, intact, same))
                 {
                     Clear(dir);
                     return 0;
@@ -235,11 +266,20 @@ namespace DIIISPL
                 {
                     if (Hash(input) != digest) return 2;
                     Validate(path, release);
+                    if (missing && !InterruptedCopy(folder, target, path))
+                    {
+                        input.Close();
+                        Clear(dir);
+                        return 0;
+                    }
                     var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"));
                     // On repair the original download can be gone. Recache from
                     // this verified source instead of prompting for the old path.
                     start.Arguments = (registered == target ? "/fva" : "/i") +
                         " \"" + path + "\" /qb /norestart";
+                    if (missing)
+                        start.Arguments += " INSTALLFOLDER=\"" + folder + "\" SHORTCUTCHOSEN=1 INSTALLSHORTCUT=" +
+                            (shortcut ? "1" : "0");
                     start.UseShellExecute = true;
                     using (var process = Process.Start(start))
                     {
@@ -247,7 +287,8 @@ namespace DIIISPL
                         if (process.ExitCode != 0 && process.ExitCode != 3010) return 3;
                     }
                 }
-                if (Registered() != target || !Intact(folder, target, release.Early)) return 4;
+                if (!String.Equals(Folder(), folder, StringComparison.OrdinalIgnoreCase) ||
+                    Registered() != target || !Intact(folder, target, release.Early)) return 4;
                 Clear(dir);
                 return 0;
             }

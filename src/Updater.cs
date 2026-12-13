@@ -486,6 +486,14 @@ namespace DIIISPL
             finally { view.Close(); Marshal.ReleaseComObject(view); }
         }
 
+        internal static int ProgramSize(string path)
+        {
+            dynamic installer = Activator.CreateInstance(Type.GetTypeFromProgID("WindowsInstaller.Installer", true));
+            dynamic database = installer.OpenDatabase(path, 0);
+            try { return Int32.Parse(ReadValue(database, "SELECT FileSize FROM File WHERE File = 'DIIISPL.exe'")); }
+            finally { Marshal.ReleaseComObject(database); }
+        }
+
         // The signed database, not the download name, identifies the package.
         internal static bool MatchesPackage(string path, Release release)
         {
