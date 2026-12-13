@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- If power fails while an in-app update is replacing files, DIIISPL can finish the interrupted installation the next time you sign in.
+
 ## [0.4.1-dev.1] - 2026-12-13
 
 ### Fixed

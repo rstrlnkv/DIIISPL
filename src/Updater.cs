@@ -315,7 +315,7 @@ namespace DIIISPL
         /// differently: "not signed" happens with a build made without a certificate, while
         /// "signed by the wrong one" is a reason to be seriously wary.
         /// </summary>
-        private static string SignatureProblem(string path)
+        internal static string SignatureProblem(string path)
         {
             // Integrity first: whether the signature is intact for this content.
             //
@@ -536,8 +536,10 @@ namespace DIIISPL
                 return false;
             }
 
+            string recovery = null;
             try
             {
+                recovery = UpdateRecovery.Arm(msiPath, release);
                 // The full path is mandatory. With a bare name ShellExecute also searches the current
                 // directory, and for the program it is sometimes foreign — from "Downloads", from the
                 // console, from autostart. A msiexec.exe planted there would receive
@@ -556,6 +558,7 @@ namespace DIIISPL
             }
             catch (Exception)
             {
+                UpdateRecovery.Clear(recovery);
                 error = Text.InstallerStartFailed;
                 return false;
             }

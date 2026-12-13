@@ -50,6 +50,7 @@ How to use every feature: [MANUAL.md](MANUAL.md).
 - **Changes outside its own folders:**
   - `%AppData%\DIIISPL`: profiles, settings, translations, the error log (see "Files" in [MANUAL.md](MANUAL.md#files)).
   - `%TEMP%\DIIISPL-update`: the downloaded installer, deleted by the next update.
+  - `%LOCALAPPDATA%\DIIISPL\Recovery` holds a helper, a verified installer copy and a pending update record for an in-app MSI upgrade. `HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce` starts the helper once when the same user next signs in. It skips an unchanged installation and checks the package again before a retry. Windows may ask for administrator approval. Manual MSI launches and older updaters do not set up recovery.
   - `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\DIIISPL`: autostart, only if you switch it on in the tray menu; uninstalling the program removes this value.
   - `HKLM\Software\DIIISPL`: written by the installer, it remembers the install folder and whether the Start menu shortcut was chosen. The installer also creates the Start menu shortcut unless `INSTALLSHORTCUT=0`.
   - Display configuration: applying a profile changes the layout, resolution, refresh rate, rotation, primary monitor, duplication and HDR state of your monitors (`SetDisplayConfig`).
