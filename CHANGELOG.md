@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.4.1-dev.1] - 2026-12-13
+
+### Fixed
+
+- If an update fails, the installer restores the previous version of DIIISPL and keeps your profiles and settings.
+
 ## [0.4.0-dev.1] - 2026-12-13
 
 ### Changed

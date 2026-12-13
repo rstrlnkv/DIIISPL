@@ -44,8 +44,8 @@
 
     <MediaTemplate EmbedCab="yes" />
 
-    <!-- A new version replaces the old one rather than sitting next to it. -->
-    <MajorUpgrade AllowSameVersionUpgrades="yes"
+    <!-- Remove the old version inside the transaction so a failed upgrade restores it. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="!(loc.DowngradeError)" />
 
     <!--
