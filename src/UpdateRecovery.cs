@@ -1,0 +1,215 @@
+// DIIISPL — a monitor layout manager for Windows.
+// Copyright (C) 2026 r.strlnkv
+// Free software under the GNU General Public License v3 or later; see LICENSE.
+
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Threading;
+using Microsoft.Win32;
+
+namespace DIIISPL
+{
+    // Windows Installer can lose both versions if power fails between removal
+    // and commit. Keep a second copy of the validated input outside INSTALLFOLDER.
+    internal static class UpdateRecovery
+    {
+        private const string Once = @"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+        private const string Prefix = "DIIISPL.Update.";
+        internal const string Switch = "/resume-update";
+        private static string Root
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DIIISPL", "Recovery"); }
+        }
+
+        private static string Hash(Stream stream)
+        {
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+        }
+
+        private static void Copy(string source, string destination)
+        {
+            using (var input = File.OpenRead(source))
+            using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                input.CopyTo(output);
+                output.Flush(true);
+            }
+        }
+
+        private static string Folder()
+        {
+            using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (var app = machine.OpenSubKey(@"SOFTWARE\DIIISPL"))
+            {
+                string folder = app == null ? null : app.GetValue("InstallFolder") as string;
+                return String.IsNullOrEmpty(folder) ? null : Path.GetFullPath(folder).TrimEnd('\\');
+            }
+        }
+
+        private static Version Registered()
+        {
+            dynamic msi = Activator.CreateInstance(Type.GetTypeFromProgID("WindowsInstaller.Installer", true));
+            Version result = null;
+            foreach (string product in msi.RelatedProducts["{" + VersionText.MsiFamily + "}"])
+            {
+                if (result != null) throw new InvalidDataException("Multiple installed products.");
+                string version = msi.ProductInfo[product, "VersionString"];
+                result = VersionText.MsiVersion(version);
+                if (result == null || version != result.ToString()) throw new InvalidDataException("Unrecognized product.");
+            }
+            return result;
+        }
+
+        private static void Validate(string path, Updater.Release release)
+        {
+            if (VersionText.InstallerName(release.Tag, release.Early) == null ||
+                Updater.SignatureProblem(path) != null || !Updater.MatchesPackage(path, release))
+                throw new InvalidDataException("Invalid update package.");
+        }
+
+        // A standalone installation has no MSI registration to recover.
+        internal static string Arm(string path, Updater.Release release)
+        {
+            string folder = Folder();
+            Version old = Registered();
+            if (old == null && folder == null) return null;
+            Version next = VersionText.MsiVersion(release.Tag);
+            if (folder == null || old == null || next == null || next <= old)
+                throw new InvalidDataException("Installation changed.");
+
+            string id = Guid.NewGuid().ToString("N");
+            string dir = Path.Combine(Root, id);
+            string helper = Path.Combine(dir, "Restore.exe");
+            string command = "\"" + helper + "\" " + Switch;
+            if (command.Length >= 260 || dir.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Unusable recovery path.");
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string cached = Path.Combine(dir, "Update.msi");
+                Copy(Assembly.GetExecutingAssembly().Location, helper);
+                Copy(path, cached);
+                using (var input = File.OpenRead(cached))
+                using (var original = File.OpenRead(path))
+                {
+                    if (Hash(original) != Hash(input)) throw new InvalidDataException();
+                    Validate(cached, release);
+                    input.Position = 0;
+                    using (var file = new FileStream(Path.Combine(dir, "pending"), FileMode.CreateNew, FileAccess.Write))
+                    using (var writer = new BinaryWriter(file))
+                    {
+                        writer.Write(folder);
+                        writer.Write(old.ToString());
+                        writer.Write(release.Tag);
+                        writer.Write(release.Early);
+                        writer.Write(Hash(input));
+                        writer.Flush();
+                        file.Flush(true);
+                    }
+                }
+                using (var once = Registry.CurrentUser.CreateSubKey(Once))
+                {
+                    once.SetValue(Prefix + id, command, RegistryValueKind.String);
+                    once.Flush();
+                }
+                return dir;
+            }
+            catch { Clear(dir); throw; }
+        }
+
+        internal static void Clear(string dir)
+        {
+            if (dir == null) return;
+            try
+            {
+                using (var once = Registry.CurrentUser.OpenSubKey(Once, true))
+                    if (once != null) once.DeleteValue(Prefix + Path.GetFileName(dir), false);
+                foreach (var name in new[] { "pending", "Update.msi", "Restore.exe" })
+                    File.Delete(Path.Combine(dir, name));
+                Directory.Delete(dir, false);
+            }
+            catch (IOException) { } // The executing helper remains locked until exit.
+            catch (UnauthorizedAccessException) { }
+        }
+
+        internal static bool NeedsRetry(Version registered, Version previous, Version target,
+                                        bool intact, bool sameFolder)
+        {
+            return sameFolder && !intact && previous != null && target != null && target > previous &&
+                   (registered == previous || registered == target);
+        }
+
+        private static bool Intact(string folder, Version version, bool dev)
+        {
+            string exe = Path.Combine(folder, "DIIISPL.exe");
+            if (!File.Exists(exe) || Updater.SignatureProblem(exe) != null ||
+                VersionText.MsiVersion(FileVersionInfo.GetVersionInfo(exe).ProductVersion) != version)
+                return false;
+            foreach (var name in new[] { "README.md", "MANUAL.md" })
+                if (!File.Exists(Path.Combine(folder, name))) return false;
+            return !dev || File.Exists(Path.Combine(folder, "DIIISPL.ExplorerTAP.dll"));
+        }
+
+        internal static int Resume()
+        {
+            string helper = Assembly.GetExecutingAssembly().Location;
+            string dir = Path.GetDirectoryName(helper);
+            Guid id;
+            if (!Guid.TryParseExact(Path.GetFileName(dir), "N", out id) ||
+                !String.Equals(helper, Path.Combine(Root, id.ToString("N"), "Restore.exe"), StringComparison.OrdinalIgnoreCase))
+                return 1;
+            try
+            {
+                string folder, digest;
+                Version previous;
+                var release = new Updater.Release();
+                using (var reader = new BinaryReader(File.OpenRead(Path.Combine(dir, "pending"))))
+                {
+                    folder = reader.ReadString();
+                    previous = Version.Parse(reader.ReadString());
+                    release.Tag = reader.ReadString();
+                    release.Early = reader.ReadBoolean();
+                    digest = reader.ReadString();
+                }
+                Version target = VersionText.MsiVersion(release.Tag);
+                Version registered = Registered();
+                if (registered == null || !String.Equals(Folder(), folder, StringComparison.OrdinalIgnoreCase))
+                {
+                    Clear(dir);
+                    return 0;
+                }
+                // Do not turn a successful rollback or intentional uninstall into a retry.
+                if (!NeedsRetry(registered, previous, target, Intact(folder, registered,
+                        registered == target && release.Early), true))
+                {
+                    Clear(dir);
+                    return 0;
+                }
+
+                string path = Path.Combine(dir, "Update.msi");
+                using (var input = File.OpenRead(path))
+                {
+                    if (Hash(input) != digest) return 2;
+                    Validate(path, release);
+                    var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"));
+                    start.Arguments = (registered == target ? "/fa" : "/i") +
+                        " \"" + path + "\" /qb /norestart";
+                    start.UseShellExecute = true;
+                    using (var process = Process.Start(start))
+                    {
+                        process.WaitForExit();
+                        if (process.ExitCode != 0 && process.ExitCode != 3010) return 3;
+                    }
+                }
+                if (Registered() != target || !Intact(folder, target, release.Early)) return 4;
+                Clear(dir);
+                return 0;
+            }
+            catch (Exception) { return 1; }
+        }
+    }
+}

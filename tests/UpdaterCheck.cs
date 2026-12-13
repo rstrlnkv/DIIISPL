@@ -135,6 +135,14 @@ namespace DIIISPL
 
         private static int Main()
         {
+            Version before = new Version(0, 4, 0), after = new Version(0, 4, 1);
+            Check(UpdateRecovery.NeedsRetry(before, before, after, false, true), "Interrupted before registration");
+            Check(UpdateRecovery.NeedsRetry(after, before, after, false, true), "Partial target");
+            Check(!UpdateRecovery.NeedsRetry(before, before, after, true, true), "Intact rollback");
+            Check(!UpdateRecovery.NeedsRetry(after, before, after, true, true), "Intact target");
+            Check(!UpdateRecovery.NeedsRetry(null, before, after, false, true), "Uninstalled");
+            Check(!UpdateRecovery.NeedsRetry(new Version(0, 5, 0), before, after, false, true), "Never downgrade");
+            Check(!UpdateRecovery.NeedsRetry(before, before, after, false, false), "Moved installation");
             Feeds();
             PackageIdentity(true, VersionText.MsiFamily);
             PackageIdentity(false, VersionText.MsiFamily);
