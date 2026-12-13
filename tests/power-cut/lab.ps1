@@ -239,9 +239,14 @@ try {
         $events = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=41,6008; StartTime=$since } -ErrorAction SilentlyContinue |
             Where-Object { ($_.ProviderName -eq 'Microsoft-Windows-Kernel-Power' -and $_.Id -eq 41) -or ($_.ProviderName -eq 'EventLog' -and $_.Id -eq 6008) })
         Report "SHUTDOWN events=$($events.Id -join ',')"
+        $cache = Join-Path $env:LOCALAPPDATA 'DIIISPL\Recovery'
+        $pending = @(Get-ChildItem "$cache\*\pending" -ErrorAction SilentlyContinue)
+        $active = @(Get-Process Restore -ErrorAction SilentlyContinue)
+        $codes = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; ProviderName='MsiInstaller'; StartTime=$since } -ErrorAction SilentlyContinue)
+        Report "RECOVERY pending=$($pending.Count) active=$($active.Count) installerEvents=$($codes.Id -join ',')"
         $state = Get-State 'SETTLED'
         $ok = Check-Result $saved.state $state
-        if (!$ok -or !$events.Count -or !$identity -or !$initialData) { throw 'Cold boot integrity criteria not met' }
+        if ($pending.Count -or $active.Count -or !$ok -or !$events.Count -or !$identity -or !$initialData) { throw 'Cold boot integrity criteria not met' }
         Report 'PASS cold boot'
         exit 0
     }
