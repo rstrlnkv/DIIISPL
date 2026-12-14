@@ -218,7 +218,8 @@ namespace DIIISPL
                         if (asset == null) continue;
                         string name = Field(asset, "name");
                         string url = Field(asset, "browser_download_url");
-                        if (!VersionText.MatchesInstaller(expectedName, name, url)) continue;
+                        if (!VersionText.MatchesInstaller(expectedName, name, url) ||
+                            !WindowsDelivery.Transfer.Source(new Uri(url), Owner, Repo, tag, name)) continue;
 
                         r.FileName = name;
                         r.FileUrl = url;
