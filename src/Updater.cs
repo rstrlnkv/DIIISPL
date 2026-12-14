@@ -312,7 +312,9 @@ namespace DIIISPL
             // A thumbprint alone is not enough, and this is no small matter. The certificate is read straight from
             // the file, so for a file with foreign data appended it comes out just the same:
             // the check would answer "signed by that very one" about a package built by anyone.
-            int verdict = Verify(path);
+            bool successor;
+            int verdict = Verify(path, out successor);
+            if (successor && verdict == 0) return null;
 
             // The self-signed root is not installed on someone else's machine, and WinVerifyTrust
             // says so honestly. For us this is not a refusal: we take trust not from
@@ -358,8 +360,9 @@ namespace DIIISPL
         }
 
         /// <summary>What the system says about the file's signature. 0 — all is well.</summary>
-        private static int Verify(string path)
+        private static int Verify(string path, out bool successor)
         {
+            successor = false;
             var file = new Native.WINTRUST_FILE_INFO();
             file.cbStruct = (uint)Marshal.SizeOf(typeof(Native.WINTRUST_FILE_INFO));
             file.pcwszFilePath = path;
@@ -390,6 +393,7 @@ namespace DIIISPL
 
                 // The state must be closed, otherwise the provider's memory leaks.
                 data = (Native.WINTRUST_DATA)Marshal.PtrToStructure(dataPtr, typeof(Native.WINTRUST_DATA));
+                successor = WindowsDelivery.ReleasePolicy.TrustedSuccessor(Repo, result, data.hWVTStateData);
                 data.dwStateAction = Native.WTD_STATEACTION_CLOSE;
                 Marshal.StructureToPtr(data, dataPtr, true);
                 Native.WinVerifyTrust(IntPtr.Zero, ref action, dataPtr);
