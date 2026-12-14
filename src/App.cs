@@ -401,11 +401,17 @@ namespace DIIISPL
 
         internal bool CanExitForUpdate()
         {
-            if (Dispatcher.HasShutdownStarted || !ApplyBusy.Begin()) return false;
+            return ReserveUpdate(() => !Dispatcher.HasShutdownStarted &&
+                (_window == null || _window.PrepareUpdate()) && !Dispatcher.HasShutdownStarted);
+        }
+
+        internal static bool ReserveUpdate(Func<bool> confirm)
+        {
+            if (!ApplyBusy.Begin()) return false;
             bool accepted = false;
             try
             {
-                accepted = (_window == null || _window.PrepareUpdate()) && !Dispatcher.HasShutdownStarted;
+                accepted = confirm();
                 return accepted;
             }
             finally { if (!accepted) ApplyBusy.End(); }

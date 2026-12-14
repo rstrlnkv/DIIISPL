@@ -67,6 +67,16 @@ namespace DIIISPL
         {
             try
             {
+                if (!ApplyBusy.Begin()) throw new Exception("Initial display gate");
+                if (App.ReserveUpdate(() => { throw new Exception("Prompt during display change"); }) ||
+                    !ApplyBusy.Active) throw new Exception("Lost active display operation");
+                ApplyBusy.End();
+                if (App.ReserveUpdate(() => false) || ApplyBusy.Active) throw new Exception("Canceled exit");
+                try { App.ReserveUpdate(() => { throw new IOException(); }); }
+                catch (IOException) { }
+                if (ApplyBusy.Active || !App.ReserveUpdate(() => true) || ApplyBusy.Begin())
+                    throw new Exception("Exit did not reserve the display gate exclusively");
+                ApplyBusy.End();
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(Theme.Build());
                 App.Updates = new WindowsDelivery.UpdateSession<Updater.Release>(
