@@ -119,10 +119,7 @@ namespace DIIISPL
                 Release best = SelectRelease(channel, InstalledVersion, installed,
                     page => Fetch("https://api.github.com/repos/" + Owner + "/" + Repo +
                                   "/releases?per_page=" + PageSize + "&page=" + page), out error);
-                // An empty but valid feed still counts as a successful check.
-                if (channel != Settings.Channel) return null;
-                Settings.LastCheck = DateTime.UtcNow;
-                return best;
+                return Settings.Channel == channel ? best : null;
             }
             catch (WebException ex)
             {
@@ -237,7 +234,7 @@ namespace DIIISPL
         /// Fetch the installer into a temp folder and make sure it is signed with our
         /// certificate. Returns the path to the file or null with an explanation.
         /// </summary>
-        public static string Download(Release release, out string error)
+        internal static string Download(Release release, WindowsDelivery.Transfer transfer, out string error)
         {
             error = null;
             if (release == null || string.IsNullOrEmpty(release.FileUrl))
@@ -254,32 +251,18 @@ namespace DIIISPL
             string path = null;
             try
             {
-                // We keep the previous package open so it cannot be swapped; until
-                // we release it, it cannot be deleted or written over.
                 Unhold();
-
-                string dir = Path.Combine(Path.GetTempPath(), "DIIISPL-update");
+                string dir = Path.Combine(Path.GetTempPath(), Repo + "-update");
                 Directory.CreateDirectory(dir);
-
-                // Past packages are removed here, not after installation: there the file
-                // is still being read by msiexec. Otherwise they piled up at one and a half megabytes
-                // per update and stayed even after the program
-                // was uninstalled — we create this folder, and nobody else would clean it.
-                try
+                // Never overwrite a pre-existing path or accept a remote file name.
+                // Only clean previous files using this application's random name format.
+                foreach (string old in Directory.GetFiles(dir, "stage-*.msi"))
                 {
-                    foreach (string old in Directory.GetFiles(dir, "*.msi"))
+                    Guid id;
+                    if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(old).Substring(6), "N", out id))
                         try { File.Delete(old); } catch { }
                 }
-                catch { }
-                // The file name only and nothing else. The name comes from the server, and Path.Combine
-                // with a rooted second argument throws away the first entirely: "C:\…\what.msi"
-                // or "..\..\what.msi" would take the write out of the temp folder anywhere —
-                // and the write happens before the signature check.
-                path = Path.Combine(dir, Path.GetFileName(release.FileName));
-
-                // The address comes from the GitHub reply, and nobody promised the scheme in it.
-                // The signature would not let foreign content through anyway, but downloading via file:// from a network
-                // share or in clear text over http is not what we asked for.
+                path = Path.Combine(dir, "stage-" + Guid.NewGuid().ToString("N") + ".msi");
                 Uri url;
                 if (!VersionText.TryHttpsDownload(release.FileUrl, out url))
                 {
@@ -288,31 +271,16 @@ namespace DIIISPL
                 }
 
                 Prepare();
-                using (var client = new WebClient())
-                {
-                    client.Headers.Add("User-Agent", Repo);
-                    client.DownloadFile(url, path);
-                }
-
-                // We keep the file open from the signature check until the installer launches.
-                //
-                // Between those moments the package sits in a temp folder, where
-                // any program of this user can write. The signature was checked,
-                // the person read what's new, thought for a minute, pressed "Update" —
-                // and what launched was no longer the file that was checked. Opened for
-                // reading with writing denied, it cannot be swapped: msiexec will
-                // read it, and nobody can rewrite it.
+                transfer.Fetch(url, path, Owner, Repo, release.Tag, release.FileName);
                 Hold(path);
-
-                string wrong = SignatureProblem(path);
-                if (wrong != null)
-                {
-                    Unhold();
-                    Forget(path);
-                    error = wrong;
-                    return null;
-                }
+                string wrong = PackageProblem(path, release);
+                if (wrong != null) { Forget(path); error = wrong; return null; }
                 return path;
+            }
+            catch (OperationCanceledException)
+            {
+                Forget(path);
+                return null;
             }
             catch (WebException)
             {
@@ -444,8 +412,9 @@ namespace DIIISPL
             }
         }
 
-        private static void Forget(string path)
+        internal static void Forget(string path)
         {
+            Unhold();
             try { if (path != null && File.Exists(path)) File.Delete(path); }
             catch { }
         }
@@ -460,7 +429,7 @@ namespace DIIISPL
         {
             Unhold();
             try { _held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); }
-            catch { _held = null; }     // could not hold it — the signature is checked anyway
+            catch { _held = null; }
         }
 
         private static void Unhold()
@@ -533,6 +502,24 @@ namespace DIIISPL
             finally { Marshal.ReleaseComObject(database); }
         }
 
+        // Validate both when staging and at the user-initiated handoff.
+        private static string PackageProblem(string path, Release release)
+        {
+            if (!WindowsDelivery.Transfer.MatchesLock(_held, path) || release == null ||
+                !WindowsDelivery.ReleasePolicy.AllowsMsi(release.Tag, release.Early,
+                                                          Settings.Channel == Settings.Dev, false))
+                return Text.InstallerMismatch;
+            string wrong = SignatureProblem(path);
+            if (wrong != null) return wrong;
+            try
+            {
+                if (VersionText.CanUpgrade(release.Tag, InstalledVersion, InstalledMsi()) &&
+                    MatchesPackage(path, release)) return null;
+            }
+            catch { }
+            return Text.InstallerMismatch;
+        }
+
         /// <summary>
         /// Launch the installer and exit. From there it takes over: closes this copy,
         /// replaces the files and starts the program again.
@@ -541,21 +528,7 @@ namespace DIIISPL
         {
             error = null;
 
-            // We check the signature once more, right before launching. Normally the file has been
-            // open by us all this time and cannot be swapped, but opening it does not always
-            // succeed — and the installer gets the person's full trust, and one
-            // extra second here is cheaper than a foreign package with system rights.
-            string wrong = SignatureProblem(msiPath);
-            if (wrong == null)
-            {
-                try
-                {
-                    if ((release.Early && Settings.Channel != Settings.Dev) ||
-                        !VersionText.CanUpgrade(release.Tag, InstalledVersion, InstalledMsi()) ||
-                        !MatchesPackage(msiPath, release)) wrong = Text.InstallerMismatch;
-                }
-                catch { wrong = Text.InstallerMismatch; }
-            }
+            string wrong = PackageProblem(msiPath, release);
             if (wrong != null)
             {
                 Unhold();
@@ -613,10 +586,15 @@ namespace DIIISPL
             var request = (HttpWebRequest)WebRequest.Create(url);
             request.UserAgent = Repo;                    // GitHub answers 403 without it
             request.Accept = "application/vnd.github+json";
+            request.AllowAutoRedirect = false;
             request.Timeout = 15000;
-            using (var response = request.GetResponse())
-            using (var reader = new StreamReader(response.GetResponseStream()))
-                return reader.ReadToEnd();
+            request.ReadWriteTimeout = 15000;
+            using (var response = (HttpWebResponse)request.GetResponse())
+            {
+                if (response.StatusCode != HttpStatusCode.OK) throw new WebException();
+                using (var reader = new StreamReader(response.GetResponseStream()))
+                    return reader.ReadToEnd();
+            }
         }
 
         /// <summary>

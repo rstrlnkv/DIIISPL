@@ -170,6 +170,7 @@ namespace DIIISPL
 
         private static int Main()
         {
+            Check(Settings.AutoCheck && !Settings.AutoDownload, "Notification-only default");
             Version before = new Version(0, 4, 0), after = new Version(0, 4, 1);
             Check(UpdateRecovery.NeedsRetry(before, before, after, false, true), "Interrupted before registration");
             Check(UpdateRecovery.NeedsRetry(after, before, after, false, true), "Partial target");

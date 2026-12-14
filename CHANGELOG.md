@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- DIIISPL can now download updates automatically on unmetered connections. You choose when to install them.
+
 ### Fixed
 
 - If power fails while an in-app update is replacing files, DIIISPL can finish the interrupted installation the next time you sign in.

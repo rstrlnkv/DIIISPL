@@ -32,6 +32,16 @@ namespace DIIISPL
 
         private static void Verify(AboutWindow window, string version, string id)
         {
+            var check = Find<CheckBox>(window).Single(b => Text.AutoCheckLabel.Equals(b.Content));
+            var download = Find<CheckBox>(window).Single(b => Text.AutoDownloadLabel.Equals(b.Content));
+            if (check.IsChecked != true || download.IsChecked != false) throw new Exception("Unexpected defaults");
+            download.IsChecked = true;
+            if (!Settings.AutoDownload) throw new Exception("Opt-in lost");
+            check.IsChecked = false;
+            if (Settings.AutoCheck || Settings.AutoDownload || download.IsEnabled)
+                throw new Exception("Opt-out failed");
+            check.IsChecked = true;
+            if (Settings.AutoDownload) throw new Exception("Unexpected reactivation");
             string channel = BuildInfo.Channel;
             string badge = channel == "stable" ? null : channel.ToUpperInvariant();
             foreach (string feed in new[] { "dev", "stable" })
@@ -59,6 +69,11 @@ namespace DIIISPL
             {
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(Theme.Build());
+                App.Updates = new WindowsDelivery.UpdateSession<Updater.Release>(
+                    delegate(string channel, out string error) { error = null; return null; },
+                    delegate(Updater.Release release, WindowsDelivery.Transfer transfer, out string error) { throw new Exception("No download expected"); }, file => { }, release => release.Tag,
+                    run => run(), () => 0, null, run => run());
+                App.ConfigureUpdates();
                 Settings.Language = args[0];
                 File.WriteAllText(Store.PathFor("Test"), "[profile]\nname = Test");
                 if (Text.Code != args[0]) throw new Exception("Wrong language");

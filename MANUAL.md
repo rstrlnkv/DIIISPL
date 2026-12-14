@@ -148,7 +148,11 @@ In Dev builds a `[taskbar]` section is added to the profile: a dash means "state
 
 ## Updates
 
-The program looks at the GitHub releases by itself, once a day, and if it could not connect, it retries in an hour. Having found a new one, it says so with a tip at the tray icon; the update is installed on the About page, with a button, and the same page shows a short list of what is new, so there is no need to go to the browser. Profiles and settings stay in place.
+On the About page you can disable background checks or check manually. By default DIIISPL checks GitHub daily for Stable and every two hours for Dev. A failed check is retried after one hour. A tray notification announces a new version.
+
+Select **Download now** or separately enable automatic downloads. If Windows reports a metered connection or cannot determine its cost, automatic downloads wait for an unmetered connection. After an interruption the app checks the release again and restarts the download from the beginning. You can cancel a download. **Download now** also works on metered networks and uses your data allowance.
+
+Read the changes, then select **Install** when ready. This requires an internet connection to check that the release is still current. Windows may ask for administrator approval. Profiles and settings stay in place.
 
 A downloaded package must be signed with the same certificate as the program itself: the thumbprint is built into it, and it will not run anyone else's installer.
 
