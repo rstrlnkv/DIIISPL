@@ -53,6 +53,20 @@ namespace DIIISPL
             Check(hl.Count == 2 && more == 1, "Highlights: max caps the result and counts the rest");
             Check(Changelog.Plain("x", "NEW") == "NEW · x" && Changelog.Plain("**FIX** y", "NEW") == "FIX · y"
                 && Changelog.Plain("z") == "z", "Plain takes the group badge only when the line has none");
+            const string first = "## What's new\n### Fixed\n<!-- change-id: old -->\n- Original text";
+            const string middle = "## What's new\n### Changed\n<!-- change-id: shared -->\n- Old wording\n- Legacy item";
+            const string current = "## What's new\n### Added\n<!-- change-id: old -->\n- Revised original\n" +
+                "<!-- change-id: shared -->\n- New wording\n- New wording\n---\n" +
+                "## Что нового\n### Добавлено\n<!-- change-id: shared -->\n- Новая формулировка\n</details>\n- Hidden";
+            hl = Changelog.HighlightsSince(first, new[] { current, middle, middle }, "What's new", 0, out more);
+            Check(string.Join("|", hl) == "NEW · New wording|UPD · Legacy item" && more == 0,
+                "Highlights skip installed IDs, deduplicate by ID or text and prefer the newest wording");
+            hl = Changelog.HighlightsSince(first, new[] { current, middle }, "What's new", 1, out more);
+            Check(string.Join("|", hl) == "NEW · New wording" && more == 1, "Limit after deduplication");
+            hl = Changelog.HighlightsSince(null, new[] { current, middle }, "Что нового", 0, out more);
+            Check(string.Join("|", hl) == "NEW · Новая формулировка", "Use the requested language only");
+            hl = Changelog.Highlights("## What's new\n- Good\n**Assets**\n- Metadata", "What's new", 0, out more);
+            Check(string.Join("|", hl) == "Good", "Exclude release metadata");
             Edge();
 
             if (en != null && ru != null)

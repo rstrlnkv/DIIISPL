@@ -47,9 +47,9 @@ namespace DIIISPL
             Check(got == expected, "Display(" + (raw ?? "null") + ") = " + (got ?? "null") + ", expected " + (expected ?? "null"));
         }
 
-        private static object Release(string tag, bool? early, string file, bool draft = false)
+        private static object Release(string tag, bool? early, string file, bool draft = false, string notes = null)
         {
-            return new { tag_name = tag, prerelease = early, draft = draft, name = "Unrelated title",
+            return new { tag_name = tag, prerelease = early, draft = draft, name = "Unrelated title", body = notes,
                 assets = new[] { new { name = file, browser_download_url = "https://example.invalid/" + file } } };
         }
 
@@ -92,6 +92,41 @@ namespace DIIISPL
             var found = Updater.SelectRelease("stable", "0.3.0", new Version(0, 3, 0),
                 page => new JavaScriptSerializer().Serialize(page == 1 ? first : new[] { finished }), out error);
             Check(found != null && found.Tag == "v0.3.1" && error == null, "Stable on the next page");
+        }
+
+        private static void Changes()
+        {
+            const string heading = "## What's new\n### Fixed\n";
+            var old = Release("v0.3.1-dev.1", true, "DIIISPL-0.3.1-dev-x64.msi",
+                notes: heading + "<!-- change-id: known -->\n- Previous");
+            var newer = Release("v0.4.0-dev.1", true, "DIIISPL-0.4.0-dev-x64.msi",
+                notes: heading + "<!-- change-id: shared -->\n- Old phrasing\n- Earlier fix");
+            var latest = Release("v0.4.1-dev.1", true, "DIIISPL-0.4.1-dev-x64.msi",
+                notes: heading + "<!-- change-id: known -->\n- New phrasing of previous\n" +
+                    "<!-- change-id: shared -->\n- Latest fix");
+            var invalid = Release("v0.5.0-dev.1", true, "wrong.msi", notes: heading + "- Unrelated");
+            var stable = Release("v0.4.2", false, "DIIISPL-0.4.2-stable-x64.msi", notes: heading + "- Stable");
+            string error;
+            int more;
+            var serializer = new JavaScriptSerializer();
+            var candidates = new[] { newer, old, latest, newer, invalid };
+            Updater.Release result;
+            foreach (string installed in new[] { "0.3.1-dev.1+local", "v0.3.1-dev.1+local" })
+            {
+                result = Updater.SelectRelease("dev", installed, new Version(0, 3, 1),
+                    page => serializer.Serialize(candidates), out error);
+                Check(result != null && result.Tag == "v0.4.1-dev.1" &&
+                    string.Join("|", Changelog.HighlightsSince(result.InstalledNotes, result.RecentNotes, "What's new", 0, out more))
+                    == "FIX · Latest fix|FIX · Earlier fix", "Aggregate only eligible changes from " + installed);
+            }
+            foreach (string feed in new[] { "dev", "stable" })
+            {
+                result = Updater.SelectRelease(feed, "0.3.1-dev.1", new Version(0, 3, 1),
+                    page => serializer.Serialize(new[] { old, newer, latest, stable, invalid }), out error);
+                Check(result != null && result.Tag == "v0.4.2" &&
+                    string.Join("|", Changelog.HighlightsSince(result.InstalledNotes, result.RecentNotes, "What's new", 0, out more))
+                    == "FIX · Stable", "A Stable target never advertises Dev-only changes");
+            }
         }
 
         // Two small tables only, without an installation sequence or any payload.
@@ -144,6 +179,7 @@ namespace DIIISPL
             Check(!UpdateRecovery.NeedsRetry(new Version(0, 5, 0), before, after, false, true), "Never downgrade");
             Check(!UpdateRecovery.NeedsRetry(before, before, after, false, false), "Moved installation");
             Feeds();
+            Changes();
             PackageIdentity(true, VersionText.MsiFamily);
             PackageIdentity(false, VersionText.MsiFamily);
             PackageIdentity(false, Guid.Empty.ToString());

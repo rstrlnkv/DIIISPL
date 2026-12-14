@@ -54,6 +54,8 @@ namespace DIIISPL
             public string Tag;
             public string Title;
             public string Notes;
+            public string InstalledNotes;
+            public List<string> RecentNotes;
             public string Page;
             public string FileUrl;
             public string FileName;
@@ -146,6 +148,9 @@ namespace DIIISPL
         {
             error = null;
             Release best = null;
+            var updates = new List<Release>();
+            string installedTag = "v" + (VersionText.Display(current) ?? "").TrimStart('v', 'V');
+            string installedNotes = null;
             bool skippedEarly = false;
             var serializer = new JavaScriptSerializer();
             for (int page = 1; ; page++)
@@ -156,12 +161,15 @@ namespace DIIISPL
                 {
                     Release r = Read(item as Dictionary<string, object>);
                     if (r == null) continue;
+                    // The running build may belong to a different feed than today's selection.
+                    if (r.Tag == installedTag) installedNotes = r.Notes;
                     if (!WindowsDelivery.ReleasePolicy.AllowsMsi(r.Tag, r.Early, channel == Settings.Dev, false))
                     {
                         if (r.Early) skippedEarly = true;
                         continue;
                     }
                     if (best == null || VersionText.IsNewer(r.Tag, best.Tag)) best = r;
+                    if (VersionText.CanUpgrade(r.Tag, current, installed)) updates.Add(r);
                 }
                 if (releases.Length < PageSize) break;
             }
@@ -170,7 +178,16 @@ namespace DIIISPL
                 error = skippedEarly ? Text.OnlyPrereleases : Text.NoReleasesYet;
                 return null;
             }
-            return VersionText.CanUpgrade(best.Tag, current, installed) ? best : null;
+            if (!VersionText.CanUpgrade(best.Tag, current, installed)) return null;
+
+            // GitHub pages are not ordered by version. Notes are presentation data only.
+            updates.Sort((a, b) => VersionText.IsNewer(a.Tag, b.Tag) ? -1 :
+                VersionText.IsNewer(b.Tag, a.Tag) ? 1 : 0);
+            best.InstalledNotes = installedNotes;
+            best.RecentNotes = new List<string>();
+            foreach (Release r in updates)
+                if (best.Early || !r.Early) best.RecentNotes.Add(r.Notes);
+            return best;
         }
 
         private static Release Read(Dictionary<string, object> item)
@@ -582,31 +599,13 @@ namespace DIIISPL
         }
 
         // ------------------------------------------------------------------ odds and ends
-        /// <summary>
-        /// The "what's new" lines from the release description — in the program's language.
-        ///
-        /// The description is downloaded along with the release details anyway, and until now
-        /// it was parsed and thrown away: nobody read the Notes field, and the person
-        /// went to the browser for the same text.
-        ///
-        /// The release body is assembled by release.yml from .github/release-template.ru.md and
-        /// .github/release-template.en.md, filled with the CHANGELOG.ru.md and CHANGELOG.md sections,
-        /// so it has a predictable shape: the Russian page first, with "## Что нового" holding the
-        /// changelog lines, then "## Установка и обновление" and "## Что дальше"; then the English page
-        /// inside a "&lt;details&gt;" block, with "## What's new" holding the English lines. The language
-        /// names its own heading, with a string from the dictionary; a language that arrived as
-        /// a file has no section of its own in the description — and gets English,
-        /// because a string that is not defined falls back to the fallback language.
-        ///
-        /// The release description is foreign text from a foreign server. Markup must not be
-        /// shown from here, so only list lines are taken, and only
-        /// the first few. A line without its own badge takes the badge of its "###" group.
-        /// </summary>
-        public static List<string> Highlights(string notes, int max, out int more)
+        // A single release page cannot describe a skipped-version upgrade. Keep the
+        // response bodies together and resolve their language only when displayed.
+        public static List<string> Highlights(Release release, int max, out int more)
         {
-            return Changelog.Highlights(notes, Text.NotesHeading, max, out more);
+            return Changelog.HighlightsSince(release.InstalledNotes, release.RecentNotes,
+                Text.NotesHeading, max, out more);
         }
-
 
         private static string Fetch(string url)
         {

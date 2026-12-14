@@ -173,7 +173,7 @@ namespace DIIISPL
             // The section heading in the release description — the program uses it to find
             // its language. Must match what the builder writes into the release body.
             d["upd.notesHeading"] = "What's new";
-            d["upd.moreNotes"] = "and {0} more — open the page";
+            d["upd.moreNotes"] = "Show more changes ({0} remaining)";
             d["upd.unreachable"] = "could not reach GitHub";
             d["upd.listUnreadable"] = "could not read the release list";
             d["upd.noInstaller"] = "this release has no installer attached";
@@ -523,7 +523,7 @@ namespace DIIISPL
             d["upd.onlyPre"] = "готовых выпусков пока нет — то, что вышло, помечено предварительным. Такие приходят на канале Dev";
             d["upd.noReleases"] = "выпусков пока нет";
             d["upd.notesHeading"] = "Что нового";
-            d["upd.moreNotes"] = "ещё {0} — открыть страницу";
+            d["upd.moreNotes"] = "Показать ещё (осталось {0})";
             d["upd.unreachable"] = "не удалось связаться с GitHub";
             d["upd.listUnreadable"] = "не удалось прочитать список выпусков";
             d["upd.noInstaller"] = "к этому выпуску не приложен установщик";

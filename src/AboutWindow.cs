@@ -509,14 +509,14 @@ namespace DIIISPL
         /// it used to be parsed and thrown away, and the person went to the browser
         /// for the same text. Old releases have no such section — then we show nothing.
         /// </summary>
-        private void ShowHighlights(Updater.Release release)
+        private void ShowHighlights(Updater.Release release, int limit = 5)
         {
             _notes.Children.Clear();
             _notes.Visibility = Visibility.Collapsed;
             if (release == null) return;
 
             int more;
-            var lines = Updater.Highlights(release.Notes, 5, out more);
+            var lines = Updater.Highlights(release, limit, out more);
             if (lines.Count == 0) return;
 
             foreach (string s in lines)
@@ -531,14 +531,13 @@ namespace DIIISPL
 
             if (more > 0)
             {
-                var link = new TextBlock();
-                link.Style = (Style)Application.Current.Resources["Caption"];
-                link.Text = Text.MoreInNotes(more);
+                // The latest GitHub page omits changes from the earlier releases.
+                var link = new Button();
+                link.Style = (Style)Application.Current.Resources["BtnSubtle"];
+                link.Content = Text.MoreInNotes(more);
                 link.Margin = new Thickness(0, 8, 0, 0);
-                link.Foreground = (Brush)Application.Current.Resources["Accent"];
-                link.Cursor = System.Windows.Input.Cursors.Hand;
-                string page = release.Page;
-                link.MouseLeftButtonUp += delegate { Updater.OpenPage(page); };
+                link.HorizontalAlignment = HorizontalAlignment.Left;
+                link.Click += delegate { ShowHighlights(release, limit + 10); };
                 _notes.Children.Add(link);
             }
             _notes.Visibility = Visibility.Visible;
