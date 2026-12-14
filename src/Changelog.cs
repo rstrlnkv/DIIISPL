@@ -167,37 +167,60 @@ namespace DIIISPL
         /// </summary>
         public static List<string> Highlights(string notes, string heading, int max, out int more)
         {
-            more = 0;
-            var found = new List<string>();
-            if (string.IsNullOrEmpty(notes)) return found;
+            return HighlightsSince(null, new[] { notes }, heading, max, out more);
+        }
 
+        // Stable IDs survive wording changes. Unmarked historical releases can only
+        // be compared by their visible text. Count the remainder after deduplication.
+        public static List<string> HighlightsSince(string installed, IEnumerable<string> updates,
+            string heading, int max, out int more)
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var texts = new HashSet<string>(StringComparer.Ordinal);
+            var found = new List<string>();
+            Collect(installed, heading, ids, texts, null);
+            foreach (string notes in updates)
+                Collect(notes, heading, ids, texts, found);
+
+            more = max > 0 ? Math.Max(0, found.Count - max) : 0;
+            if (more > 0) found.RemoveRange(max, more);
+            return found;
+        }
+
+        private static readonly Regex ChangeId = new Regex(@"\A<!-- change-id: ([a-z][a-z0-9-]{0,63}) -->\z",
+            RegexOptions.CultureInvariant);
+
+        private static void Collect(string notes, string heading, HashSet<string> ids,
+            HashSet<string> texts, List<string> found)
+        {
+            if (string.IsNullOrEmpty(notes) || string.IsNullOrEmpty(heading)) return;
             bool inside = false;
-            string groupBadge = "";                // badge of the current "###" group
-            // Split on line feeds; Trim below removes the carriage return.
+            string groupBadge = "", id = null;
             foreach (string raw in notes.Split((char)10))
             {
                 string line = raw.Trim();
                 if (line.StartsWith("## "))
                 {
-                    if (inside) break;                 // the section is over
-                    groupBadge = "";
-                    inside = line.Substring(3).TrimStart()
-                                 .StartsWith(heading, StringComparison.CurrentCultureIgnoreCase);
+                    if (inside) break;
+                    inside = line.Substring(3).TrimStart().StartsWith(heading, StringComparison.OrdinalIgnoreCase);
                     continue;
                 }
-                if (!inside) continue;
-                if (line.StartsWith("### ")) { groupBadge = BadgeOfGroup(line.Substring(4).Trim()); continue; }
-                if (line == "---") break;
-                if (!line.StartsWith("- ")) continue;
-                found.Add(Plain(line.Substring(2), groupBadge));
+                if (!inside || line.Length == 0) continue;
+                if (line == "---" || line == "</details>" || line.StartsWith("**")) break;
+                if (line.StartsWith("- "))
+                {
+                    ChangelogLine item = Split(line.Substring(2));
+                    bool fresh = id == null || ids.Add(id);
+                    id = null;
+                    if (item.Text.Length == 0 || !texts.Add(item.Text) || !fresh || found == null) continue;
+                    string badge = item.Badge.Length > 0 ? item.Badge : groupBadge;
+                    found.Add(badge.Length > 0 ? badge + " · " + item.Text : item.Text);
+                    continue;
+                }
+                if (line.StartsWith("### ")) groupBadge = BadgeOfGroup(line.Substring(4).Trim());
+                Match marker = ChangeId.Match(line);
+                id = marker.Success ? marker.Groups[1].Value : null;
             }
-
-            if (max > 0 && found.Count > max)
-            {
-                more = found.Count - max;
-                found.RemoveRange(max, more);
-            }
-            return found;
         }
 
         private static string Raw(string code)
