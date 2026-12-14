@@ -34,6 +34,9 @@ namespace DIIISPL
         [STAThread]
         private static int Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == WindowsDelivery.MsiHandoff.Switch)
+                return Updater.FinishInstall(args[1]);
+
             if (args.Length == 1 && args[0] == UpdateRecovery.Switch)
                 return UpdateRecovery.Resume();
 
@@ -392,6 +395,30 @@ namespace DIIISPL
                 return;
             }
 
+            Cleanup();
+            Shutdown();
+        }
+
+        internal bool CanExitForUpdate()
+        {
+            return ReserveUpdate(() => !Dispatcher.HasShutdownStarted &&
+                (_window == null || _window.PrepareUpdate()) && !Dispatcher.HasShutdownStarted);
+        }
+
+        internal static bool ReserveUpdate(Func<bool> confirm)
+        {
+            if (!ApplyBusy.Begin()) return false;
+            bool accepted = false;
+            try
+            {
+                accepted = confirm();
+                return accepted;
+            }
+            finally { if (!accepted) ApplyBusy.End(); }
+        }
+
+        internal void ExitForUpdate()
+        {
             Cleanup();
             Shutdown();
         }
