@@ -558,6 +558,11 @@ namespace DIIISPL
             finally { Unhold(); }
         }
 
+        internal static int MigrationStartup(string[] args)
+        {
+            return WindowsDelivery.MigrationStartup.Run(Repo, args);
+        }
+
         internal static int FinishInstall(string key)
         {
             return WindowsDelivery.MsiHandoff.Run(Repo, key, path => SignatureProblem(path) == null,

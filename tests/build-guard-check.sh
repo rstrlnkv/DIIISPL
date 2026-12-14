@@ -205,7 +205,7 @@ run_build "$ROOT" "DIIISPL_BUILD_PLAN=$(cygpath -w "$T/preview.json")"
 # A disposable one-commit project makes the expected ID independent of release history.
 R="$T/reserved"
 mkdir -p "$R/scripts" "$R/src"
-git -C "$ROOT" archive "$SHA" src scripts installer/sign.cmd licenses LICENSE CHANGELOG.md CHANGELOG.ru.md .gitignore | tar -xf - -C "$R" || exit 1
+git -C "$ROOT" archive "$SHA" src scripts installer/sign.cmd installer/inno/Migration.ps1 licenses LICENSE CHANGELOG.md CHANGELOG.ru.md .gitignore | tar -xf - -C "$R" || exit 1
 cp "$ROOT/scripts/build.cmd" "$ROOT/scripts/BuildMetadata.cs" "$R/scripts/" || exit 1
 cp "$ROOT/src/ReleasePolicy.cs" "$ROOT/src/UpdateSession.cs" "$ROOT/src/Updater.cs" "$R/src/" || exit 1
 cat > "$R/src/AssemblyInfo.cs" <<'CS'

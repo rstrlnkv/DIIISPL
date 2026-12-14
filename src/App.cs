@@ -34,6 +34,10 @@ namespace DIIISPL
         [STAThread]
         private static int Main(string[] args)
         {
+            if (args.Length > 0 && (args[0] == WindowsDelivery.MigrationStartup.Arm ||
+                                    args[0] == WindowsDelivery.MigrationStartup.Recover))
+                return Updater.MigrationStartup(args);
+
             if (args.Length == 2 && args[0] == WindowsDelivery.MsiHandoff.Switch)
                 return Updater.FinishInstall(args[1]);
 
