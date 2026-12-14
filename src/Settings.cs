@@ -42,6 +42,18 @@ namespace DIIISPL
             set { Set("channel", value == Dev ? Dev : Stable); }
         }
 
+        public static bool AutoCheck
+        {
+            get { return Get("autocheck") != "0"; }
+            set { Set("autocheck", value ? "" : "0"); }
+        }
+
+        public static bool AutoDownload
+        {
+            get { return Get("autodownload") == "1"; }
+            set { Set("autodownload", value ? "1" : ""); }
+        }
+
         /// <summary>When GitHub was last asked. Empty — never asked.</summary>
         public static DateTime? LastCheck
         {

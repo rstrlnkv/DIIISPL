@@ -55,6 +55,12 @@ namespace DIIISPL
             SourceInitialized += delegate { Fluent.ApplyWindowStyling(this); };
             ShowChannel();
             ShowIdle();
+            if (App.Updates != null)
+            {
+                App.Updates.Changed += SyncUpdates;
+                Closed += delegate { App.Updates.Changed -= SyncUpdates; };
+                SyncUpdates();
+            }
         }
 
         // ---------------------------------------------------------------- layout
@@ -305,6 +311,7 @@ namespace DIIISPL
             stack.Children.Add(line);
             stack.Children.Add(bottom);
             stack.Children.Add(_channelHint);
+            UpdateOptions(stack);
             stack.Children.Add(LanguageRow());
 
             var card = new Border();
@@ -463,13 +470,77 @@ namespace DIIISPL
         }
 
         // ---------------------------------------------------------------- update
+        private CheckBox _autoCheck, _autoDownload;
+        private Button _cancelDownload, _checkAgain;
+        private TextBlock _lastCheck;
+
+        private void UpdateOptions(StackPanel stack)
+        {
+            _autoCheck = new CheckBox { Content = Text.AutoCheckLabel,
+                IsChecked = Settings.AutoCheck, Margin = new Thickness(0, 12, 0, 0) };
+            _autoDownload = new CheckBox { Content = Text.AutoDownloadLabel,
+                IsChecked = Settings.AutoDownload, Margin = new Thickness(0, 8, 0, 0) };
+            _autoCheck.SetResourceReference(Control.ForegroundProperty, "Text");
+            _autoDownload.SetResourceReference(Control.ForegroundProperty, "Text");
+            RoutedEventHandler checkChanged = delegate
+            {
+                Settings.AutoCheck = _autoCheck.IsChecked == true;
+                if (!Settings.AutoCheck) { Settings.AutoDownload = false; _autoDownload.IsChecked = false; }
+                SaveUpdateOptions();
+            };
+            _autoCheck.Checked += checkChanged;
+            _autoCheck.Unchecked += checkChanged;
+            RoutedEventHandler downloadChanged = delegate
+            {
+                if (Settings.AutoDownload == (_autoDownload.IsChecked == true)) return;
+                Settings.AutoDownload = _autoDownload.IsChecked == true;
+                SaveUpdateOptions();
+            };
+            _autoDownload.Checked += downloadChanged;
+            _autoDownload.Unchecked += downloadChanged;
+            stack.Children.Add(_autoCheck);
+            stack.Children.Add(_autoDownload);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            _lastCheck = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            _lastCheck.SetResourceReference(StyleProperty, "Caption");
+            _cancelDownload = new Button { Content = Text.Cancel, Height = 30 };
+            _cancelDownload.SetResourceReference(StyleProperty, "Btn");
+            _cancelDownload.Click += delegate { App.Updates.Cancel(); };
+            _checkAgain = new Button { Content = Text.CheckButton, Height = 30 };
+            _checkAgain.SetResourceReference(StyleProperty, "Btn");
+            _checkAgain.Click += delegate { App.Updates.Check(); };
+            actions.Children.Add(_lastCheck);
+            actions.Children.Add(_cancelDownload);
+            actions.Children.Add(_checkAgain);
+            stack.Children.Add(actions);
+            RefreshOptions();
+        }
+
+        private void SaveUpdateOptions()
+        {
+            App.ConfigureUpdates();
+        }
+
+        private void RefreshOptions()
+        {
+            var updates = App.Updates;
+            bool available = updates != null && !updates.Busy;
+            _autoCheck.IsEnabled = available;
+            _autoDownload.IsEnabled = available && Settings.AutoCheck;
+            _cancelDownload.Visibility = updates != null && updates.CanCancel ? Visibility.Visible : Visibility.Collapsed;
+            _checkAgain.Visibility = available && updates.Offer != null && !updates.Waiting ? Visibility.Visible : Visibility.Collapsed;
+            _lastCheck.Text = Updater.Ago(Settings.LastCheck);
+            _lastCheck.Visibility = updates != null && (updates.Offer != null || updates.Current ||
+                updates.Busy || updates.Error != null || updates.Launched) ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         private void SetChannel(string channel)
         {
             if (_busy || Settings.Channel == channel) return;
             Settings.Channel = channel;
-            _found = null;
+            Settings.LastCheck = null;
             ShowChannel();
-            ShowIdle();
+            App.ConfigureUpdates();
         }
 
         private void ShowChannel()
@@ -549,53 +620,38 @@ namespace DIIISPL
             _updateStatus.Foreground = (Brush)Application.Current.Resources[alarming ? "Text" : "TextSec"];
         }
 
-        /// <summary>One button for two actions: first check, then install.</summary>
+        private void SyncUpdates()
+        {
+            var updates = App.Updates;
+            RefreshOptions();
+            SetBusy(updates.Busy);
+            if (_found != updates.Offer)
+            {
+                _found = updates.Offer;
+                ShowHighlights(_found);
+            }
+            _updateAction.Content = _found == null ? Text.CheckButton :
+                updates.Ready ? Text.InstallNow : Text.DownloadNow;
+            _updateAction.Style = (Style)Application.Current.Resources[_found == null ? "Btn" : "BtnAccent"];
+            if (updates.Checking) Say(Text.Checking, false);
+            else if (updates.Installing) Say(Text.Installing, false);
+            else if (updates.Busy) Say(Text.Downloading + " " + updates.Progress, false);
+            else if (updates.Error != null) Say(updates.Error, true);
+            else if (updates.Waiting) Say(Text.NetworkWait, false);
+            else if (updates.Launched) Say(Text.InstallerStarted, false);
+            else if (_found != null) Say(Text.NewVersionFound(_found.Number) +
+                (updates.Ready ? " · " + Text.PackageReady : ""), true);
+            else if (updates.Current) Say(Text.UpToDate, false);
+            else ShowIdle();
+        }
+
         private void Act()
         {
             if (_busy) return;
-            if (_found == null) StartCheck();
-            else StartInstall();
-        }
-
-        private void StartCheck()
-        {
-            SetBusy(true);
-            Say(Text.Checking, false);
-
-            string channel = Settings.Channel;
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                string error;
-                Updater.Release release = Updater.Check(channel, out error);
-                Dispatcher.BeginInvoke(new Action(delegate
-                {
-                    SetBusy(false);
-                    if (channel != Settings.Channel) { ShowChannel(); ShowIdle(); return; }
-                    if (error != null)
-                    {
-                        Say(error, true);
-                        _updateAction.Content = Text.AgainButton;
-                        return;
-                    }
-                    if (release == null)
-                    {
-                        _found = null;
-                        Say(Text.UpToDate, false);
-                        _updateAction.Content = Text.CheckButton;
-                        return;
-                    }
-                    _found = release;
-                    Say(Text.NewVersionFound(release.Number), true);
-                    ShowHighlights(release);
-                    _updateAction.Content = Text.UpdateButton;
-                    _updateAction.Style = (Style)Application.Current.Resources["BtnAccent"];
-                }));
-            });
-        }
-
-        private void StartInstall()
-        {
+            var updates = App.Updates;
             Updater.Release release = _found;
+            if (release == null) { updates.Check(); return; }
+            if (!updates.Ready) { updates.Start(); return; }
 #if DEV
             // Leaving a Dev build for the common release is not just "a newer version":
             // the taskbar look disappears together with this build. This has to be
@@ -611,32 +667,14 @@ namespace DIIISPL
                 if (warn.ShowDialog() != true) return;
             }
 #endif
-            SetBusy(true);
-            Say(Text.Downloading, false);
-
-            ThreadPool.QueueUserWorkItem(delegate
+            updates.Take(release, Text.InstallerMismatch, delegate(string file)
             {
-                string error;
-                string file = Updater.Download(release, out error);
-                Dispatcher.BeginInvoke(new Action(delegate
+                ThreadPool.QueueUserWorkItem(delegate
                 {
-                    if (file == null)
-                    {
-                        SetBusy(false);
-                        _updateAction.Content = Text.AgainButton;
-                        Say(error, true);
-                        return;
-                    }
-
-                    string problem;
-                    if (!Updater.Install(file, release, out problem))
-                    {
-                        SetBusy(false);
-                        Say(problem, true);
-                        return;
-                    }
-                    Say(Text.InstallerStarted, false);
-                }));
+                    string error;
+                    Updater.Install(file, release, out error);
+                    Dispatcher.BeginInvoke(new Action(delegate { updates.Installed(error); }));
+                });
             });
         }
 

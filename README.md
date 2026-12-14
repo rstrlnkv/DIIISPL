@@ -43,9 +43,9 @@ How to use every feature: [MANUAL.md](MANUAL.md).
 
 - **System:** Windows 11, x64. The installer is 64-bit and puts the program into `C:\Program Files\DIIISPL`.
 - **Permissions:** installing needs administrator rights (the package installs for all users). The program itself runs as an ordinary user and needs none.
-- **Network:** only the update check, and only the hosts below; nothing else is sent or received. The check can be left to the program (once a day) or started from the About page.
+- **Network:** only the update check, and only the hosts below; nothing else is sent or received. Automatic checks run daily for Stable and every two hours for Dev. You can disable them or check manually on the About page.
   - `api.github.com`, HTTPS: the list of releases of `rstrlnkv/DIIISPL`.
-  - The installer file of a release, HTTPS, by the link GitHub gives in the release (`github.com`; GitHub redirects the download to its own storage). Only when you press the update button.
+  - The installer file of a release, HTTPS, by the link GitHub gives in the release (`github.com`; GitHub redirects the download to its own storage). Downloads start manually unless you enable automatic downloads on unmetered connections. Installation always requires a separate click.
   - Links in the About window (the project page, the releases page, the author's Telegram) are opened in your browser by a click; the program does not request them itself.
 - **Changes outside its own folders:**
   - `%AppData%\DIIISPL`: profiles, settings, translations, the error log (see "Files" in [MANUAL.md](MANUAL.md#files)).

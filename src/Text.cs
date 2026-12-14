@@ -517,6 +517,13 @@ namespace DIIISPL
         public static string AboutFooter(string app) { return G("about.footer", app); }
         public static string ChannelDevHint { get { return G("about.devHint"); } }
         public static string ChannelStableHint { get { return G("about.stableHint"); } }
+        public static string AutoCheckLabel { get { return G("about.autoCheckLabel"); } }
+        public static string AutoDownloadLabel { get { return G("about.autoDownloadLabel"); } }
+        public static string DownloadNow { get { return G("about.downloadNow"); } }
+        public static string InstallNow { get { return G("about.installNow"); } }
+        public static string NetworkWait { get { return G("about.networkWait"); } }
+        public static string Installing { get { return G("about.installing"); } }
+        public static string PackageReady { get { return G("about.packageReady"); } }
         public static string CheckButton { get { return G("about.check"); } }
         public static string Checking { get { return G("about.checking"); } }
         public static string AgainButton { get { return G("about.again"); } }

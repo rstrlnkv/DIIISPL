@@ -122,28 +122,7 @@ namespace DIIISPL
             ThreadPool.QueueUserWorkItem(delegate { StartTaskbarForActiveProfile(); });
 #endif
 
-            CheckForUpdateQuietly();
-
-            // ...and then once an hour. It used to ask exactly once, at
-            // launch — yet the program starts together with Windows, when the network
-            // is most often not up yet. Unable to get through, the check quietly gave up and
-            // there was nobody to repeat it: the next attempt came only at the
-            // next launch, and launches are rare, the program lives in the tray
-            // for weeks.
-            //
-            // Measured on 26.08.2026 on a live machine: copy 0.1.2 was running,
-            // 0.1.3 had come out five days earlier, the window said "checked
-            // 4 days ago" — while the "Check now" button found it at once.
-            //
-            // An hour is the alarm period, not the frequency of requests to GitHub:
-            // inside sits the condition "have 24 hours passed since the last successful
-            // check". So a successful one stays at one a day, and a failed one
-            // repeats after an hour until it succeeds.
-            _recheck = new System.Windows.Threading.DispatcherTimer();
-            _recheck.Interval = TimeSpan.FromHours(1);
-            _recheck.Tick += delegate { CheckForUpdateQuietly(); };
-            _recheck.Start();
-
+            StartUpdates();
             // And right away see whether another profile fits the set of displays.
             // This is the very case the whole thing was written for: the person turns on
             // the PC, the TV is available, and the layout stays yesterday's. We look not
@@ -155,32 +134,31 @@ namespace DIIISPL
             Run();
         }
 
-        /// <summary>
-        /// Once a day ask GitHub whether a new one is out, and if so, say so
-        /// with a balloon tip. Quietly: there is no need to show a failed check,
-        /// and the person will open the About page themselves when they want to.
-        /// </summary>
-        private void CheckForUpdateQuietly()
+        internal static WindowsDelivery.UpdateSession<Updater.Release> Updates;
+
+        private void StartUpdates()
         {
-            DateTime? last = Settings.LastCheck;
-            if (last.HasValue && (DateTime.UtcNow - last.Value).TotalHours < 24) return;
-
-            string channel = Settings.Channel;
-            ThreadPool.QueueUserWorkItem(delegate
+            Updates = new WindowsDelivery.UpdateSession<Updater.Release>(
+                Updater.Check, Updater.Download, Updater.Forget, r => r.Tag + "|" + r.FileUrl,
+                action => Dispatcher.BeginInvoke(action));
+            Updates.Checked += time => Settings.LastCheck = time;
+            Updates.Notify += delegate(Updater.Release release)
             {
-                string error;
-                Updater.Release release = Updater.Check(channel, out error);
-                if (release == null || error != null) return;
+                if (Settings.SkippedVersion != release.Number)
+                    Balloon(Text.NewVersionBalloon(release.Number), Forms.ToolTipIcon.Info);
+            };
+            ConfigureUpdates();
+            _recheck = new System.Windows.Threading.DispatcherTimer();
+            _recheck.Interval = TimeSpan.FromMinutes(1);
+            _recheck.Tick += delegate { Updates.Poll(); };
+            _recheck.Start();
+            Updates.Poll();
+        }
 
-                string version = release.Number;
-                if (Settings.SkippedVersion == version) return;
-
-                Dispatcher.BeginInvoke(new Action(delegate
-                {
-                    if (channel == Settings.Channel)
-                        Balloon(Text.NewVersionBalloon(version), Forms.ToolTipIcon.Info);
-                }));
-            });
+        internal static void ConfigureUpdates()
+        {
+            Updates.Configure(Settings.Channel, Settings.Channel == Settings.Dev,
+                              Settings.AutoCheck, Settings.AutoDownload, Settings.LastCheck);
         }
 
         // ---------------------------------------------------------------- tray

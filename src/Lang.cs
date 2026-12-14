@@ -330,6 +330,13 @@ namespace DIIISPL
             d["about.footer"] = "© 2026 {0} · GPL-3.0";
             d["about.devHint"] = "Dev builds arrive before the general release and can do more — set the taskbar look, for one. In exchange, they break more often.";
             d["about.stableHint"] = "Only finished releases arrive. What is still being worked on — the taskbar look — is in Dev builds only.";
+            d["about.autoCheckLabel"] = "Check for updates automatically";
+            d["about.autoDownloadLabel"] = "Download automatically on unmetered connections";
+            d["about.downloadNow"] = "Download now";
+            d["about.installNow"] = "Install";
+            d["about.networkWait"] = "Waiting for an unmetered connection";
+            d["about.installing"] = "Starting installer…";
+            d["about.packageReady"] = "Ready to install";
             d["about.check"] = "Check now";
             d["about.checking"] = "checking…";
             d["about.again"] = "Again";
@@ -683,6 +690,13 @@ namespace DIIISPL
             d["about.footer"] = "© 2026 {0} · GPL-3.0";
             d["about.devHint"] = "Сборки Dev приходят раньше общего выпуска и умеют больше — например, задавать вид панели задач. Взамен в них чаще что-то не работает.";
             d["about.stableHint"] = "Приходят только готовые выпуски. То, что ещё дорабатывается — вид панели задач, — есть только в сборках Dev.";
+            d["about.autoCheckLabel"] = "Проверять обновления автоматически";
+            d["about.autoDownloadLabel"] = "Скачивать автоматически в безлимитной сети";
+            d["about.downloadNow"] = "Скачать сейчас";
+            d["about.installNow"] = "Установить";
+            d["about.networkWait"] = "Ожидание безлимитной сети";
+            d["about.installing"] = "Запускаю установщик…";
+            d["about.packageReady"] = "Готово к установке";
             d["about.check"] = "Проверить сейчас";
             d["about.checking"] = "проверяю…";
             d["about.again"] = "Ещё раз";

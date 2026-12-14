@@ -47,10 +47,13 @@ namespace DIIISPL
             Check(got == expected, "Display(" + (raw ?? "null") + ") = " + (got ?? "null") + ", expected " + (expected ?? "null"));
         }
 
-        private static object Release(string tag, bool? early, string file, bool draft = false, string notes = null)
+        private const string AssetRoot = "https://github.com/rstrlnkv/DIIISPL/releases/download/";
+
+        private static object Release(string tag, bool? early, string file, bool draft = false, string notes = null,
+                                      string url = null)
         {
             return new { tag_name = tag, prerelease = early, draft = draft, name = "Unrelated title", body = notes,
-                assets = new[] { new { name = file, browser_download_url = "https://example.invalid/" + file } } };
+                assets = new[] { new { name = file, browser_download_url = url ?? (AssetRoot + tag + "/" + file) } } };
         }
 
         private static void Offer(string feed, string current, string expected, params object[] releases)
@@ -85,6 +88,21 @@ namespace DIIISPL
                 Release("v0.5.0", false, dev), Release("v0.6.0-dev.1", false, stable));
             Offer("stable", "0.3.0", null, Release("v0.3.1", null, stable));
             Offer("dev", "0.3.0", null);
+
+            const string next = "DIIISPL-0.3.2-stable-x64.msi";
+            const string newer = AssetRoot + "v0.3.2/" + next;
+            foreach (string broken in new[] { newer.Replace("/DIIISPL/", "/Other/"), newer.Replace("/v0.3.2/", "/v0.3.1/"),
+                newer.Replace("-stable-", "-dev-"), newer.Replace("github.com", "example.invalid") })
+                Offer("stable", "0.3.0", "v0.3.1", Release("v0.3.2", false, next, url: broken), finished);
+
+            var mixed = new { tag_name = "v0.3.2", prerelease = false, draft = false, assets = new[] {
+                new { name = next, browser_download_url = "https://example.invalid/" + next },
+                new { name = next, browser_download_url = newer } } };
+            string problem;
+            var selected = Updater.SelectRelease("stable", "0.3.0", new Version(0, 3, 0),
+                page => new JavaScriptSerializer().Serialize(new[] { mixed }), out problem);
+            Check(selected != null && selected.FileUrl == newer && problem == null,
+                "Invalid first route cannot hide a valid later asset");
 
             var first = new object[20];
             for (int i = 0; i < first.Length; i++) first[i] = alpha;
@@ -170,6 +188,7 @@ namespace DIIISPL
 
         private static int Main()
         {
+            Check(Settings.AutoCheck && !Settings.AutoDownload, "Notification-only default");
             Version before = new Version(0, 4, 0), after = new Version(0, 4, 1);
             Check(UpdateRecovery.NeedsRetry(before, before, after, false, true), "Interrupted before registration");
             Check(UpdateRecovery.NeedsRetry(after, before, after, false, true), "Partial target");
@@ -259,14 +278,14 @@ namespace DIIISPL
             Check(VersionText.InstallerName("v255.255.65535", false) != null, "Largest MSI version");
             foreach (string tag in new[] { "v256.0.0", "v0.256.0", "v0.0.65536", "v999999999999999.0.0" })
                 Check(VersionText.InstallerName(tag, false) == null, "Out-of-range MSI " + tag);
-            Check(!VersionText.MatchesInstaller(stable, dev, "https://example.invalid/DIIISPL-0.3.1-stable-x64.msi"), "Skip wrong channel MSI");
-            Check(!VersionText.MatchesInstaller(stable, "DIIISPL-0.3.0-stable-x64.msi", "https://example.invalid/DIIISPL-0.3.1-stable-x64.msi"), "Skip wrong version MSI");
+            Check(!VersionText.MatchesInstaller(stable, dev, AssetRoot + "v0.3.1/" + stable), "Skip wrong channel MSI");
+            Check(!VersionText.MatchesInstaller(stable, "DIIISPL-0.3.0-stable-x64.msi", AssetRoot + "v0.3.1/" + stable), "Skip wrong version MSI");
             Check(!VersionText.MatchesInstaller(stable, null, null), "Skip absent MSI");
             Check(!VersionText.MatchesInstaller(stable, stable, ""), "Skip absent URL");
             Check(!VersionText.MatchesInstaller(stable, stable, " "), "Skip blank URL");
             Check(!VersionText.MatchesInstaller(stable, stable, "/releases/package.msi"), "Skip relative URL");
             Check(!VersionText.MatchesInstaller(stable, stable, "http://example.invalid/package.msi"), "Skip HTTP URL");
-            Check(VersionText.MatchesInstaller(stable, stable, "https://example.invalid/DIIISPL-0.3.1-stable-x64.msi"), "Accept matching MSI");
+            Check(VersionText.MatchesInstaller(stable, stable, AssetRoot + "v0.3.1/" + stable), "Accept matching MSI");
 
             Shows("0.2.4-dev.1+abc123", "0.2.4-dev.1");
             Shows("  0.2.4  ", "0.2.4");
