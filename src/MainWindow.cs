@@ -882,6 +882,12 @@ namespace DIIISPL
             Raise(ProfilesChanged);
         }
 
+        internal bool PrepareUpdate()
+        {
+            if (_renaming) CommitRename(true, true);
+            return AskBeforeClosing();
+        }
+
         /// <summary>
         /// Ask about unsaved changes before exiting the program. False — the person
         /// changed their mind, exit is not allowed. Called from the tray icon menu: there exit

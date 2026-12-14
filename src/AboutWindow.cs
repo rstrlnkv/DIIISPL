@@ -672,8 +672,21 @@ namespace DIIISPL
                 ThreadPool.QueueUserWorkItem(delegate
                 {
                     string error;
-                    Updater.Install(file, release, out error);
-                    Dispatcher.BeginInvoke(new Action(delegate { updates.Installed(error); }));
+                    var app = (App)Application.Current;
+                    bool reserved = false;
+                    bool started = Updater.Install(file, release, delegate
+                    {
+                        return Dispatcher.Invoke(new Func<bool>(delegate
+                        {
+                            return reserved = IsVisible && app.CanExitForUpdate();
+                        }));
+                    }, out error);
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (started) { app.ExitForUpdate(); return; }
+                        if (reserved) ApplyBusy.End();
+                        updates.Installed(error ?? (ApplyBusy.Active ? Text.BusyWait : ""));
+                    }));
                 });
             });
         }

@@ -426,7 +426,7 @@ namespace DIIISPL
 
         /// <summary>
         /// A verified package that we keep open so it cannot be swapped.
-        /// Lives until the installer launches — it closes the program itself.
+        /// The worker acquires a second lock before the application releases this one.
         /// </summary>
         private static FileStream _held;
 
@@ -525,11 +525,7 @@ namespace DIIISPL
             return Text.InstallerMismatch;
         }
 
-        /// <summary>
-        /// Launch the installer and exit. From there it takes over: closes this copy,
-        /// replaces the files and starts the program again.
-        /// </summary>
-        public static bool Install(string msiPath, Release release, out string error)
+        public static bool Install(string msiPath, Release release, Func<bool> approve, out string error)
         {
             error = null;
 
@@ -546,20 +542,11 @@ namespace DIIISPL
             try
             {
                 recovery = UpdateRecovery.Arm(msiPath, release);
-                // The full path is mandatory. With a bare name ShellExecute also searches the current
-                // directory, and for the program it is sometimes foreign — from "Downloads", from the
-                // console, from autostart. A msiexec.exe planted there would receive
-                // the already downloaded and verified package in its arguments and the person's
-                // full trust in what is happening.
-                var start = new ProcessStartInfo(
-                    Path.Combine(Environment.SystemDirectory, "msiexec.exe"));
-                // DIIISPLRELAUNCH=1 asks the installer to start the program again.
-                // Without it an in-app update ended with the tray icon vanishing:
-                // /qb is an installation without the final window, and the launch hung
-                // only on its "Finish" button.
-                start.Arguments = "/i \"" + msiPath + "\" DIIISPLRELAUNCH=1 /qb /norestart";
-                start.UseShellExecute = true;
-                Process.Start(start);
+                if (!WindowsDelivery.MsiHandoff.Prepare(Repo, _held, approve))
+                {
+                    UpdateRecovery.Clear(recovery);
+                    return false;
+                }
                 return true;
             }
             catch (Exception)
@@ -568,6 +555,13 @@ namespace DIIISPL
                 error = Text.InstallerStartFailed;
                 return false;
             }
+            finally { Unhold(); }
+        }
+
+        internal static int FinishInstall()
+        {
+            return WindowsDelivery.MsiHandoff.Run(Repo, path => SignatureProblem(path) == null,
+                path => WindowsDelivery.MsiHandoff.Install(path, "DIIISPLRELAUNCH"));
         }
 
         public static void OpenPage(string url)
