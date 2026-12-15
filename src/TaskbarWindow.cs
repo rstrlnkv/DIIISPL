@@ -402,6 +402,13 @@ namespace DIIISPL
 
         private void CopyToAllProfiles()
         {
+            try { WriteTaskbarProfiles(); }
+            catch (System.IO.IOException) { _hint.Text = Text.TbWinWriteFailed; }
+            catch (UnauthorizedAccessException) { _hint.Text = Text.TbWinWriteFailed; }
+        }
+
+        private void WriteTaskbarProfiles()
+        {
             var others = new List<Layout>();
             foreach (var l in Store.LoadAll())
                 if (!string.Equals(l.Name, _profileName, StringComparison.Ordinal)) others.Add(l);

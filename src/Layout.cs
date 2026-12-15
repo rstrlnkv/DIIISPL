@@ -418,7 +418,17 @@ namespace DIIISPL
         }
 
         // ---------------- profile file ----------------
+        public bool HasActiveDisplay
+        {
+            get { return Displays.Exists(d => d.Enabled); }
+        }
+
         public void Save(string file)
+        {
+            WriteWhole(file, FileBytes(), !File.Exists(file));
+        }
+
+        internal byte[] FileBytes()
         {
             var sb = new StringBuilder();
             // The program writes service files in English only: keys, sections and
@@ -465,7 +475,12 @@ namespace DIIISPL
                 sb.AppendLine("clone = " + d.CloneGroup.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("hdr = " + d.Hdr.ToString(CultureInfo.InvariantCulture));
             }
-            WriteWhole(file, sb.ToString());
+            using (var buffer = new MemoryStream())
+            {
+                using (var writer = new StreamWriter(buffer, new UTF8Encoding(true)))
+                    writer.Write(sb.ToString());
+                return buffer.ToArray();
+            }
         }
 
         /// <summary>
@@ -478,42 +493,30 @@ namespace DIIISPL
         /// healthy. We write alongside and swap in one move: Replace on NTFS
         /// either goes through whole or does not go through.
         /// </summary>
-        private static void WriteWhole(string file, string text)
+        internal static void WriteWhole(string file, byte[] bytes, bool create)
         {
-            var encoding = new UTF8Encoding(true);
-            if (!File.Exists(file)) { File.WriteAllText(file, text, encoding); return; }
-
-            string temp = file + ".new";
+            string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), Path.GetRandomFileName());
+            bool owned = false;
             try
             {
-                try
+                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    File.WriteAllText(temp, text, encoding);
-                    // Without a backup copy: it would be left lying next to the profiles.
-                    // Replace without it is an ordinary swap of a directory entry.
-                    File.Replace(temp, file, null);
+                    owned = true;
+                    output.Write(bytes, 0, bytes.Length);
+                    output.Flush(true);
                 }
-                catch (IOException)
-                {
-                    // Replace does not work across a volume boundary and on network drives, where
-                    // the profiles folder may well turn out to be. Then we write as before:
-                    // worse, but better than not saving.
-                    File.WriteAllText(file, text, encoding);
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    File.WriteAllText(file, text, encoding);
-                }
+                // A new name may have been taken since validation. Move never overwrites it.
+                // A failed replace must not fall through to a truncating write.
+                if (create) File.Move(temp, file);
+                else File.Replace(temp, file, null);
+                owned = false;
             }
             finally
             {
-                // Cleanup must be here, not in the catch branches. Previously it stood
-                // after the fallback write — and on a read-only file it did not
-                // run at all: the fallback write threw the same
-                // exception, and `.new` stayed lying there forever. That is, cleanup
-                // did not work exactly on the failure for which catch was written.
-                try { if (File.Exists(temp)) File.Delete(temp); }
-                catch { }
+                if (owned)
+                    try { File.Delete(temp); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
             }
         }
 

@@ -210,6 +210,10 @@ namespace DIIISPL
             d["win.saveBody"] = "Otherwise they are lost. Esc — go back and change nothing.";
             d["win.dontSave"] = "Don’t save";
             d["win.saved"] = "Saved.";
+            d["tb.win.writeFailed"] = "Couldn’t update all profiles. Some may already have the new look.";
+            d["win.captureFailed"] = "Couldn’t find an active monitor. The profile wasn’t saved.";
+            d["win.writeFailed"] = "Couldn’t save the profile. Check folder access and free space, then try again.";
+            d["win.readFailed"] = "Couldn’t reload the saved profile. Your edits are still open.";
             d["win.rebuilding"] = "Rearranging the screens…";
             d["win.moreNotes"] = " and {0} more — open the window.";
             d["win.nameUnchanged"] = "The name is unchanged: profile “{0}” already exists.";
@@ -573,6 +577,10 @@ namespace DIIISPL
             d["win.saveBody"] = "Иначе они пропадут. Esc — вернуться и ничего не менять.";
             d["win.dontSave"] = "Не сохранять";
             d["win.saved"] = "Сохранено.";
+            d["tb.win.writeFailed"] = "Не удалось обновить все профили. Часть из них уже могла получить новое оформление.";
+            d["win.captureFailed"] = "Не удалось найти активный монитор. Профиль не сохранён.";
+            d["win.writeFailed"] = "Не удалось сохранить профиль. Проверьте доступ к папке и свободное место, затем повторите попытку.";
+            d["win.readFailed"] = "Не удалось загрузить сохранённый профиль. Ваши правки остались в окне.";
             d["win.rebuilding"] = "Перестраиваю экраны…";
             d["win.moreNotes"] = " Ещё замечаний: {0} — откройте окно.";
             d["win.nameUnchanged"] = "Имя не изменилось: профиль «{0}» уже есть.";

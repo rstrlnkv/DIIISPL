@@ -132,7 +132,13 @@ namespace DIIISPL
             bool search = SearchOpened();
             bool taskView = TaskViewOpened();
 
-            foreach (IntPtr bar in ExplorerTap.FindTaskbars())
+            // Explorer may reuse a handle for a new taskbar after the old one disappears.
+            var bars = ExplorerTap.FindTaskbars();
+            if (_appliedPerBar.Count != 0)
+                foreach (var old in new List<IntPtr>(_appliedPerBar.Keys))
+                    if (!bars.Contains(old)) _appliedPerBar.Remove(old);
+
+            foreach (IntPtr bar in bars)
             {
                 IntPtr monitor = MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST);
                 var state = Evaluate(monitor, battery, start, search, taskView);

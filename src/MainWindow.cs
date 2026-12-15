@@ -728,8 +728,7 @@ namespace DIIISPL
         /// </summary>
         private void ToggleAutoPick(Layout layout)
         {
-            layout.Auto = !layout.Auto;
-            Store.Save(layout);
+            if (!TryWriteProfile(delegate { Store.ToggleAuto(layout); })) return;
             RefreshProfileList();
             SelectListItemFor(_current);
             Raise(ProfilesChanged);
@@ -753,7 +752,12 @@ namespace DIIISPL
 
             _profiles.RemoveAt(index);
             _profiles.Insert(target, layout);
-            Store.SaveOrder(_profiles);
+            if (!TryWriteProfile(delegate { Store.SaveOrder(_profiles); }))
+            {
+                _profiles.RemoveAt(target);
+                _profiles.Insert(index, layout);
+                return;
+            }
             RefreshProfileList();
 
             // The selection stays on the profile that is open rather than jumping to the
@@ -856,9 +860,15 @@ namespace DIIISPL
         // ---------------------------------------------------------------- actions
         private void NewFromCurrent()
         {
+            if (!AskToSave()) return;
             ReloadLive();
-            var layout = Layout.FromCurrent(Store.UniqueName(Text.NewProfileName));
-            Store.Save(layout);
+            var layout = Layout.FromCurrent(Text.NewProfileName);
+            if (!layout.HasActiveDisplay) { UpdateStatus(Text.CaptureFailed); return; }
+            if (!TryWriteProfile(delegate
+            {
+                layout.Name = Store.UniqueName(layout.Name);
+                Store.Save(layout);
+            })) return;
             ReloadProfiles(layout.Name);
             Raise(ProfilesChanged);
             UpdateStatus(Text.ProfileCreated);
@@ -915,11 +925,9 @@ namespace DIIISPL
             var dialog = new ConfirmDialog(Text.SaveTitle(_current.Name), Text.SaveBody, Text.Save, Text.DontSave);
             dialog.Owner = IsVisible ? this : null;
 
-            bool? answer = dialog.ShowDialog();
-            if (answer == null) return false;            // Esc — we stay as we were
-            if (answer == true) SaveCurrent(false);
-            else DiscardEdits();
-            return true;
+            dialog.ShowDialog();
+            if (!dialog.Answer.HasValue) return false;
+            return dialog.Answer.Value ? SaveCurrent(false) : DiscardEdits();
         }
 
         /// <summary>
@@ -931,10 +939,9 @@ namespace DIIISPL
         /// edit to disk and rotated the real monitor**. Discarding means
         /// re-reading, not forgetting.
         /// </summary>
-        private void DiscardEdits()
+        private bool DiscardEdits()
         {
-            _dirty = false;
-            if (_current == null) return;
+            if (_current == null) return true;
 
             // We read our own file, not the first namesake by name: the name inside
             // the file and the file's own name can diverge, and then "Don't save"
@@ -942,14 +949,15 @@ namespace DIIISPL
             Layout fresh = null;
             try
             {
-                if (!string.IsNullOrEmpty(_current.SourcePath) && System.IO.File.Exists(_current.SourcePath))
-                    fresh = Layout.Load(_current.SourcePath);
+                fresh = string.IsNullOrEmpty(_current.SourcePath)
+                    ? Store.LoadByName(_currentOriginalName) : Layout.Load(_current.SourcePath);
             }
-            catch { }
-            if (fresh == null) fresh = Store.LoadByName(_currentOriginalName);
-            if (fresh == null) return;   // it is not on disk yet — nothing to return to
+            catch (System.IO.IOException) { }
+            catch (UnauthorizedAccessException) { }
+            if (fresh == null) { UpdateStatus(Text.ProfileReadFailed); return false; }
 
             _current.RestoreFrom(fresh);
+            _dirty = false;
             _canvas.Rebuild();
             // The list too: it holds the name as plain text typed at the last
             // rebuild — without this the discarded name would remain in the row.
@@ -957,19 +965,33 @@ namespace DIIISPL
             SelectListItemFor(_current);
             UpdateHeader();
             UpdateProperties();
+            return true;
         }
 
-        private void SaveCurrent(bool report)
+        private bool TryWriteProfile(Action write)
         {
-            if (_current == null) return;
-            if (string.IsNullOrEmpty(_current.Name.Trim())) _current.Name = Store.UniqueName(Text.DefaultProfileName);
-            _canvas.Normalize();
-            Store.Rename(_currentOriginalName, _current);
+            try { write(); return true; }
+            catch (System.IO.IOException) { }
+            catch (UnauthorizedAccessException) { }
+            UpdateStatus(Text.ProfileWriteFailed);
+            return false;
+        }
+
+        private bool SaveCurrent(bool report)
+        {
+            if (_current == null) return false;
+            if (!TryWriteProfile(delegate
+            {
+                if (string.IsNullOrWhiteSpace(_current.Name)) _current.Name = Store.UniqueName(Text.DefaultProfileName);
+                _canvas.Normalize();
+                Store.Rename(_currentOriginalName, _current);
+            })) return false;
             _currentOriginalName = _current.Name;
             _dirty = false;
             _saveButton.IsEnabled = false;
             Raise(ProfilesChanged);
             if (report) UpdateStatus(Text.Saved);
+            return true;
         }
 
         /// <summary>
@@ -1005,7 +1027,7 @@ namespace DIIISPL
                 return;
             }
 
-            SaveCurrent(false);
+            if (!SaveCurrent(false)) { ApplyBusy.End(); return; }
 
             // A copy goes to the thread, not the live profile. The window is no longer locked:
             // while the rebuild runs, the person can move monitors, and
@@ -1659,7 +1681,8 @@ namespace DIIISPL
             {
                 _current.Hotkey = "";
                 _capturingHotkey = false;
-                MarkDirty(); SaveCurrent(false);
+                MarkDirty();
+                if (!SaveCurrent(false)) { UpdateHeader(); return; }
                 UpdateHeader(); RefreshProfileList();
                 UpdateStatus(Text.ComboRemoved);
                 return;
@@ -1695,7 +1718,7 @@ namespace DIIISPL
             _capturingHotkey = false;
             _current.Hotkey = combo;
             MarkDirty();
-            SaveCurrent(false);
+            if (!SaveCurrent(false)) { UpdateHeader(); return; }
             UpdateHeader();
             RefreshProfileList();
             // The shortcut works only while the program is running, and autostart is

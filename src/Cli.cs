@@ -334,8 +334,10 @@ namespace DIIISPL
 
         private static int SaveCurrent(string[] args)
         {
-            if (args.Length < 2) { Console.WriteLine(Text.CliNeedName); return 2; }
+            if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1])) { Console.WriteLine(Text.CliNeedName); return 2; }
             var layout = Layout.FromCurrent(args[1]);
+            // An enumeration failure must never replace a saved layout with an empty one.
+            if (!layout.HasActiveDisplay) { Console.WriteLine(Text.CaptureFailed); return 1; }
 
             // Saving over an existing profile retakes the **layout**, not
             // the whole profile. FromCurrent used to build a clean object and Store.Save wrote
