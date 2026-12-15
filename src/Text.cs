@@ -299,6 +299,7 @@ namespace DIIISPL
 
         // ------------------------------------------------------------------ hotkeys
         public static string ComboEmpty { get { return G("combo.empty"); } }
+        public static string ComboMultipleKeys { get { return G("combo.multipleKeys"); } }
         public static string ComboNoKey(string text) { return G("combo.noKey", text); }
         public static string ComboUnknownKey(string key) { return G("combo.unknownKey", key); }
         public static string ComboNeedsModifier { get { return G("combo.needsModifier"); } }
@@ -373,6 +374,10 @@ namespace DIIISPL
         public static string SaveTitle(string name) { return G("win.saveTitle", name); }
         public static string SaveBody { get { return G("win.saveBody"); } }
         public static string DontSave { get { return G("win.dontSave"); } }
+        public static string TbWinWriteFailed { get { return G("tb.win.writeFailed"); } }
+        public static string CaptureFailed { get { return G("win.captureFailed"); } }
+        public static string ProfileWriteFailed { get { return G("win.writeFailed"); } }
+        public static string ProfileReadFailed { get { return G("win.readFailed"); } }
         public static string Saved { get { return G("win.saved"); } }
         public static string Rebuilding { get { return G("win.rebuilding"); } }
         public static string MoreNotes(int n) { return G("win.moreNotes", n); }

@@ -256,15 +256,15 @@ namespace DIIISPL
             foreach (var m in list)
             {
                 if (!m.Active) continue;
-                string key = m.Adapter.Key + "/" + m.SourceId;
+                string key = m.SourceKey;
                 if (!bySource.ContainsKey(key)) bySource[key] = new List<MonitorInfo>();
                 bySource[key].Add(m);
             }
 
             foreach (var m in list)
             {
-                bool inCloneGroup = m.Active && bySource.ContainsKey(m.Adapter.Key + "/" + m.SourceId)
-                                    && bySource[m.Adapter.Key + "/" + m.SourceId].Count > 1;
+                bool inCloneGroup = m.Active && bySource.ContainsKey(m.SourceKey)
+                                    && bySource[m.SourceKey].Count > 1;
                 string mode = m.Active ? (m.Width + "x" + m.Height + " " + m.Hz.ToString("0.###") + " " + Text.Hz) : Text.CliOff;
                 string hdr = Text.CliHdrDetail(m.Active, m.HdrSupported, m.HdrEnabled, inCloneGroup);
                 Console.WriteLine("  " + m.Name + "  [" + m.ConnectionType + "]");
@@ -334,8 +334,10 @@ namespace DIIISPL
 
         private static int SaveCurrent(string[] args)
         {
-            if (args.Length < 2) { Console.WriteLine(Text.CliNeedName); return 2; }
+            if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1])) { Console.WriteLine(Text.CliNeedName); return 2; }
             var layout = Layout.FromCurrent(args[1]);
+            // An enumeration failure must never replace a saved layout with an empty one.
+            if (!layout.HasActiveDisplay) { Console.WriteLine(Text.CaptureFailed); return 1; }
 
             // Saving over an existing profile retakes the **layout**, not
             // the whole profile. FromCurrent used to build a clean object and Store.Save wrote

@@ -464,7 +464,7 @@ namespace DIIISPL
             UnregisterHotkeys();
             int id = 1;
             var problems = new List<string>();
-            var taken = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var taken = new Dictionary<Tuple<uint, uint>, string>();
 
             foreach (var layout in Store.LoadAll())
             {
@@ -477,12 +477,13 @@ namespace DIIISPL
                 // the first of which blames an outside program for something it
                 // did not do.
                 string already;
-                if (taken.TryGetValue(layout.Hotkey, out already))
+                var combination = Tuple.Create(mods, vk);
+                if (taken.TryGetValue(combination, out already))
                 {
                     problems.Add(Text.HotkeyShared(layout.Hotkey, already, layout.Name));
                     continue;
                 }
-                taken[layout.Hotkey] = layout.Name;
+                taken[combination] = layout.Name;
 
                 if (Native.RegisterHotKey(_messageWindow.Handle, id, mods, vk))
                 {

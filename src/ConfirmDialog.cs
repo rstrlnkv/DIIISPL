@@ -14,6 +14,9 @@ namespace DIIISPL
     /// <summary>Fluent-style dialog: a card with rounded corners and a shadow, no system frame.</summary>
     internal class ConfirmDialog : Window
     {
+        // Window dismissal is not an explicit choice of the secondary action.
+        public bool? Answer { get; private set; }
+
         public ConfirmDialog(string title, string message, string okText)
             : this(title, message, okText, Text.Cancel)
         {
@@ -75,7 +78,7 @@ namespace DIIISPL
             cancel.Content = cancelText;
             cancel.MinWidth = 110;
             cancel.Margin = new Thickness(0, 0, 8, 0);
-            cancel.Click += delegate { DialogResult = false; };
+            cancel.Click += delegate { Answer = false; DialogResult = false; };
             buttons.Children.Add(cancel);
 
             var ok = new Button();
@@ -83,7 +86,7 @@ namespace DIIISPL
             ok.Content = okText;
             ok.MinWidth = 110;
             ok.IsDefault = true;
-            ok.Click += delegate { DialogResult = true; };
+            ok.Click += delegate { Answer = true; DialogResult = true; };
             buttons.Children.Add(ok);
 
             stack.Children.Add(buttons);
@@ -93,7 +96,7 @@ namespace DIIISPL
             // Esc is not the second button but 'I changed my mind about asking'. It used to be
             // on it (IsCancel), and in the save dialog pressing Esc discarded the
             // edits — exactly what it was meant to avoid. Now the
-            // window closes without giving an answer: ShowDialog returns null, and
+            // window closes without setting Answer, and
             // the asker decides. For 'Delete?' it is still a refusal.
             PreviewKeyDown += delegate(object s, KeyEventArgs e)
             {

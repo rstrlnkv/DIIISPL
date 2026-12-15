@@ -36,17 +36,46 @@ jobs:
         shell: pwsh
         run: |
           if ((Test-Path installer/sign.thumbprint) -or $env:DIIISPL_SIGN_THUMBPRINT) { throw 'Signing must be disabled.' }
-      - name: Build both channels and check version, changelog and updater
+      - name: Verify the compiler pin and reproduce unsigned builds
+        shell: pwsh
+        run: |
+          $env:DIIISPL_ROSLYN_PACKAGE = Join-Path $env:RUNNER_TEMP 'roslyn.nupkg'
+          Set-Content $env:DIIISPL_ROSLYN_PACKAGE 'invalid'
+          & .\scripts\build.cmd stable
+          if (!$LASTEXITCODE -or (Test-Path DIIISPL.exe)) { throw 'Accepted invalid toolset' }
+          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.net.compilers.toolset/5.0.0/microsoft.net.compilers.toolset.5.0.0.nupkg' -OutFile $env:DIIISPL_ROSLYN_PACKAGE
+          "DIIISPL_ROSLYN_PACKAGE=$env:DIIISPL_ROSLYN_PACKAGE" >> $env:GITHUB_ENV
+          foreach ($channel in 'stable','dev') {
+            $hashes = foreach ($iteration in 1,2) {
+              if (Test-Path DIIISPL.exe) { Remove-Item -LiteralPath DIIISPL.exe }
+              & .\scripts\build.cmd $channel | Out-Host
+              if ($LASTEXITCODE) { throw "Build failed for $channel" }
+              (Get-FileHash DIIISPL.exe -Algorithm SHA256).Hash
+            }
+            Write-Host "$channel SHA256 $hashes"
+            if ($hashes.Count -ne 2 -or $hashes[0] -ne $hashes[1]) { throw "Mismatch for $channel" }
+          }
+      - name: Check version, changelog and updater
         shell: cmd
         run: |
-          call scripts\build.cmd || exit /b 1
-          call scripts\build.cmd dev || exit /b 1
           call tests\changelog-check.cmd || exit /b 1
           call tests\version-check.cmd || exit /b 1
           call tests\updater-check.cmd || exit /b 1
       - name: Test About and download options with isolated settings
         shell: powershell
         run: .\tests\about-check.ps1
+      - name: Exercise profiles, offline editor flows and taskbar service lifetime
+        if: runner.environment == 'github-hosted' && github.repository == 'rstrlnkv/DIIISPL' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: pwsh
+        run: |
+          foreach ($check in 'profile-check', 'offline-flows') {
+            pwsh -NoProfile -NonInteractive -File "tests/$check.ps1"
+            if ($LASTEXITCODE) { exit 1 }
+            pwsh -NoProfile -NonInteractive -File "tests/$check.ps1" -Dev
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          pwsh -NoProfile -NonInteractive -File tests/explorer-service-check.ps1
+          if ($LASTEXITCODE) { exit 1 }
       - name: Test build reservations and MSI inputs
         shell: bash
         run: bash tests/build-guard-check.sh
@@ -55,6 +84,10 @@ jobs:
         run: |
           call scripts\build.cmd || exit /b 1
           call installer\build-msi.cmd || exit /b 1
+      - name: Test MSI ownership and ordinary Setup in the disposable Windows VM
+        if: runner.environment == 'github-hosted' && github.repository == 'rstrlnkv/DIIISPL' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: pwsh
+        run: python -I -B tests/installer_lifecycle.py
   installer-vm:
     if: github.head_ref == 'work/installer-vm' && github.repository == 'rstrlnkv/DIIISPL' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-2022

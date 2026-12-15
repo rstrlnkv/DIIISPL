@@ -91,8 +91,8 @@ namespace DIIISPL
             var byId = new Dictionary<string, MonitorInfo>();
             foreach (var m in Monitors.Enumerate()) byId[m.Identity] = m;
 
-            var groupSource = new Dictionary<int, uint>();
-            var singleSources = new List<uint>();
+            var groupSource = new Dictionary<int, string>();
+            var singleSources = new List<string>();
 
             foreach (var d in expected.Displays)
             {
@@ -119,15 +119,15 @@ namespace DIIISPL
 
                 if (d.CloneGroup >= 0)
                 {
-                    uint src;
-                    if (!groupSource.TryGetValue(d.CloneGroup, out src)) groupSource[d.CloneGroup] = mon.SourceId;
-                    else if (src != mon.SourceId) problems.Add(d.Name + ": not cloned (different sources)");
+                    string src;
+                    if (!groupSource.TryGetValue(d.CloneGroup, out src)) groupSource[d.CloneGroup] = mon.SourceKey;
+                    else if (src != mon.SourceKey) problems.Add(d.Name + ": not cloned (different sources)");
                 }
                 else
                 {
-                    if (singleSources.Contains(mon.SourceId))
+                    if (singleSources.Contains(mon.SourceKey))
                         problems.Add(d.Name + ": shares a source with another screen though it should be separate");
-                    singleSources.Add(mon.SourceId);
+                    singleSources.Add(mon.SourceKey);
                 }
 
                 // check HDR only where it is available at all

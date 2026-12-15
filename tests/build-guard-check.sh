@@ -16,6 +16,7 @@ unset DIIISPL_SIGN_THUMBPRINT DIIISPL_BUILD_PLAN DIIISPL_VERSION DIIISPL_CHANNEL
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 [ ! -e "$ROOT/installer/sign.thumbprint" ] || { echo "Use a checkout without signing configured"; exit 1; }
+[ -n "$DIIISPL_ROSLYN_PACKAGE" ] || { echo "Set DIIISPL_ROSLYN_PACKAGE for offline checks"; exit 1; }
 FAILS=0
 fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 
@@ -206,7 +207,7 @@ run_build "$ROOT" "DIIISPL_BUILD_PLAN=$(cygpath -w "$T/preview.json")"
 R="$T/reserved"
 mkdir -p "$R/scripts" "$R/src"
 git -C "$ROOT" archive "$SHA" src scripts installer/sign.cmd installer/inno/Migration.ps1 licenses LICENSE CHANGELOG.md CHANGELOG.ru.md .gitignore | tar -xf - -C "$R" || exit 1
-cp "$ROOT/scripts/build.cmd" "$ROOT/scripts/BuildMetadata.cs" "$R/scripts/" || exit 1
+cp "$ROOT/scripts/build.cmd" "$ROOT/scripts/BuildMetadata.cs" "$ROOT/scripts/roslyn.cmd" "$ROOT/scripts/compile-managed.cmd" "$R/scripts/" || exit 1
 cp "$ROOT/src/ReleasePolicy.cs" "$ROOT/src/UpdateSession.cs" "$ROOT/src/Updater.cs" "$R/src/" || exit 1
 cat > "$R/src/AssemblyInfo.cs" <<'CS'
 using System.Reflection;

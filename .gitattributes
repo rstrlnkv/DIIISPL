@@ -4,3 +4,8 @@ src/UpdateSession.cs text eol=lf
 src/MigrationStartup.cs text eol=lf
 tests/DeliveryTests.cs text eol=lf
 installer/inno/* text eol=lf
+# Embedded resources must have identical bytes on every checkout.
+/CHANGELOG.md text eol=crlf
+/CHANGELOG.ru.md text eol=crlf
+/LICENSE text eol=crlf
+/licenses/*.txt text eol=crlf

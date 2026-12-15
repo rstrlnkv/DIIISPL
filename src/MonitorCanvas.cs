@@ -216,8 +216,8 @@ namespace DIIISPL
                 {
                     minX = Math.Min(minX, d.X);
                     minY = Math.Min(minY, d.Y);
-                    maxX = Math.Max(maxX, d.X + d.DesktopWidth);
-                    maxY = Math.Max(maxY, d.Y + d.DesktopHeight);
+                    maxX = Math.Max(maxX, (double)d.X + d.DesktopWidth);
+                    maxY = Math.Max(maxY, (double)d.Y + d.DesktopHeight);
                 }
                 double w = Math.Max(1, maxX - minX), h = Math.Max(1, maxY - minY);
                 _scale = Math.Min((ActualWidth - pad * 2) / w, (areaH - pad * 2) / h);
@@ -451,7 +451,7 @@ namespace DIIISPL
 
         private static void TrySnap(ref double best, ref int result, int value, int candidate, double threshold)
         {
-            double dist = Math.Abs(value - candidate);
+            double dist = Math.Abs((long)value - candidate);
             if (dist <= threshold && dist < best) { best = dist; result = candidate; }
         }
 
@@ -521,8 +521,8 @@ namespace DIIISPL
         private static bool Touches(LayoutDisplay a, LayoutDisplay b)
         {
             if (a.CloneGroup >= 0 && a.CloneGroup == b.CloneGroup) return true;
-            int ax1 = a.X, ay1 = a.Y, ax2 = a.X + a.DesktopWidth, ay2 = a.Y + a.DesktopHeight;
-            int bx1 = b.X, by1 = b.Y, bx2 = b.X + b.DesktopWidth, by2 = b.Y + b.DesktopHeight;
+            long ax1 = a.X, ay1 = a.Y, ax2 = ax1 + a.DesktopWidth, ay2 = ay1 + a.DesktopHeight;
+            long bx1 = b.X, by1 = b.Y, bx2 = bx1 + b.DesktopWidth, by2 = by1 + b.DesktopHeight;
             bool overlapX = ax1 < bx2 && bx1 < ax2;
             bool overlapY = ay1 < by2 && by1 < ay2;
             if (overlapX && overlapY) return true;                 // overlapping

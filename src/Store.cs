@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace DIIISPL
 {
@@ -183,15 +184,63 @@ namespace DIIISPL
             return list;
         }
 
-        /// <summary>Number the profiles by their current position in the list and write to disk.</summary>
+        // A menu action must not commit unrelated edits in the open window.
+        public static void ToggleAuto(Layout layout)
+        {
+            var saved = Layout.Load(layout.SourcePath);
+            saved.Auto = !layout.Auto;
+            Layout.WriteWhole(saved.SourcePath, saved.FileBytes(), false);
+            layout.Auto = saved.Auto;
+        }
+
+        private sealed class OrderChange
+        {
+            public string Path;
+            public byte[] Before, After;
+        }
+
         public static void SaveOrder(List<Layout> ordered)
         {
+            var changes = new List<OrderChange>();
             for (int i = 0; i < ordered.Count; i++)
             {
                 if (ordered[i].Order == i) continue;
-                ordered[i].Order = i;
-                Save(ordered[i]);
+                string path = ordered[i].SourcePath;
+                var before = File.ReadAllBytes(path);
+                var saved = Layout.Load(path);
+                saved.Order = i;
+                changes.Add(new OrderChange { Path = path, Before = before, After = saved.FileBytes() });
             }
+
+            int written = 0;
+            try
+            {
+                foreach (var change in changes)
+                {
+                    if (!File.ReadAllBytes(change.Path).SequenceEqual(change.Before))
+                        throw new IOException("Profile changed during reorder.");
+                    Layout.WriteWhole(change.Path, change.After, false);
+                    written++;
+                }
+            }
+            catch
+            {
+                // Multiple directory entries cannot be swapped atomically. Restore exact bytes
+                // where possible, without replacing an intervening edit with an old snapshot.
+                while (written > 0)
+                {
+                    var change = changes[--written];
+                    try
+                    {
+                        if (File.ReadAllBytes(change.Path).SequenceEqual(change.After))
+                            Layout.WriteWhole(change.Path, change.Before, false);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+                throw;
+            }
+            for (int i = 0; i < ordered.Count; i++) ordered[i].Order = i;
         }
 
         public static Layout LoadByName(string name)
@@ -211,7 +260,7 @@ namespace DIIISPL
         public static void Save(Layout layout)
         {
             string path = !string.IsNullOrEmpty(layout.SourcePath) ? layout.SourcePath : PathFor(layout.Name);
-            layout.Save(path);
+            Layout.WriteWhole(path, layout.FileBytes(), string.IsNullOrEmpty(layout.SourcePath));
             layout.SourcePath = path;
         }
 
@@ -251,8 +300,8 @@ namespace DIIISPL
 
             // First write the new file, then remove the old: the reverse order
             // on a failed write left neither of them.
+            Layout.WriteWhole(newPath, layout.FileBytes(), true);
             layout.SourcePath = newPath;
-            layout.Save(newPath);
 
             try { if (File.Exists(oldPath)) File.Delete(oldPath); }
             catch { /* not deleted — a stray file stays, but the profile is intact */ }

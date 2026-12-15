@@ -59,7 +59,7 @@ msiexec /i DIIISPL-<версия>-x64.msi INSTALLFOLDER="D:\Programs\DIIISPL" IN
 
 ## Сборка из исходников
 
-Для Stable запустите `scripts\build.cmd`, для Dev — `scripts\build.cmd dev`. Нужны компилятор C# из .NET Framework в составе Windows 11 и полный клон Git. Явный аргумент имеет приоритет над `DIIISPL_CHANNEL`. Локальная сборка показывает число коммитов Git.
+Для Stable запустите `scripts\build.cmd`, для Dev — `scripts\build.cmd dev`. Нужны полный клон Git, Windows 11 и .NET Framework 4.8. Сценарий загружает [Roslyn 5.0.0](https://api.nuget.org/v3-flatcontainer/microsoft.net.compilers.toolset/5.0.0/microsoft.net.compilers.toolset.5.0.0.nupkg) из NuGet и проверяет SHA-256 перед распаковкой. Для сборки без сети укажите в DIIISPL_ROSLYN_PACKAGE абсолютный путь к этому файлу .nupkg. При одинаковых исходных данных, библиотеках .NET Framework, канале и метаданных сборки неподписанный DIIISPL.exe воспроизводится побайтно. Гарантия не распространяется на подпись и установщики. Явный аргумент имеет приоритет над `DIIISPL_CHANNEL`. Локальная сборка показывает число коммитов Git.
 
 Для распространяемой сборки `DIIISPL_BUILD_PLAN` указывает путь к JSON с результатом проверенного резервирования для конкретного коммита и канала. Скрипт проверяет эти данные и записывает в программу зарезервированный номер и идентификатор для показа. Установщик использует только числовую версию из исходного кода.
 

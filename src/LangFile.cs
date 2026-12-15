@@ -157,7 +157,7 @@ namespace DIIISPL
             sb.AppendLine("# Save as UTF-8.");
             sb.AppendLine();
             sb.AppendLine("# The name of the language in the language itself — this is how the About window lists it.");
-            sb.AppendLine("language.name = " + Text.NameOf(code));
+            sb.AppendLine("language.name = " + Escape(Text.NameOf(code)));
             sb.AppendLine();
 
             string section = null;

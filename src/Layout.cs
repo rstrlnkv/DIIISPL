@@ -117,8 +117,8 @@ namespace DIIISPL
                     var a = on[i];
                     var b = on[j];
                     if (a.CloneGroup >= 0 && a.CloneGroup == b.CloneGroup) continue;   // a duplicate lies on top deliberately
-                    if (a.X < b.X + b.DesktopWidth && b.X < a.X + a.DesktopWidth &&
-                        a.Y < b.Y + b.DesktopHeight && b.Y < a.Y + a.DesktopHeight)
+                    if (a.X < (long)b.X + b.DesktopWidth && b.X < (long)a.X + a.DesktopWidth &&
+                        a.Y < (long)b.Y + b.DesktopHeight && b.Y < (long)a.Y + a.DesktopHeight)
                         return Text.Overlap(a.Name, b.Name);
                 }
             return null;
@@ -198,8 +198,8 @@ namespace DIIISPL
             if (!ignoreAbsent && wanted != present.Count) return false;
             if (present.Count == 0 || present.Count != active.Count) return false;
 
-            var groupSource = new Dictionary<int, uint>();
-            var soloSources = new List<uint>();
+            var groupSource = new Dictionary<int, string>();
+            var soloSources = new HashSet<string>();
 
             foreach (var d in present)
             {
@@ -211,14 +211,13 @@ namespace DIIISPL
 
                 if (d.CloneGroup >= 0)
                 {
-                    uint src;
-                    if (!groupSource.TryGetValue(d.CloneGroup, out src)) groupSource[d.CloneGroup] = mon.SourceId;
-                    else if (src != mon.SourceId) return false;
+                    string src;
+                    if (!groupSource.TryGetValue(d.CloneGroup, out src)) groupSource[d.CloneGroup] = mon.SourceKey;
+                    else if (src != mon.SourceKey) return false;
                 }
                 else
                 {
-                    if (soloSources.Contains(mon.SourceId)) return false;
-                    soloSources.Add(mon.SourceId);
+                    if (!soloSources.Add(mon.SourceKey)) return false;
                 }
             }
 
@@ -251,10 +250,7 @@ namespace DIIISPL
             }
 
             // we compare positions relative to the primary screen — the shift itself does not matter
-            LayoutDisplay origin = null;
-            foreach (var d in present) if (d.Primary) { origin = d; break; }
-            if (origin == null) foreach (var d in present) { origin = d; break; }
-            if (origin == null) return false;
+            LayoutDisplay origin = primary ?? present[0];
 
             MonitorInfo originMon = active[origin.Identity];
 
@@ -382,7 +378,7 @@ namespace DIIISPL
                 if (m.Active)
                 {
                     // the same source id on several outputs = duplication
-                    string key = m.Adapter.Key + "/" + m.SourceId;
+                    string key = m.SourceKey;
                     int g;
                     if (!groupBySource.TryGetValue(key, out g))
                     {
@@ -422,7 +418,17 @@ namespace DIIISPL
         }
 
         // ---------------- profile file ----------------
+        public bool HasActiveDisplay
+        {
+            get { return Displays.Exists(d => d.Enabled); }
+        }
+
         public void Save(string file)
+        {
+            WriteWhole(file, FileBytes(), !File.Exists(file));
+        }
+
+        internal byte[] FileBytes()
         {
             var sb = new StringBuilder();
             // The program writes service files in English only: keys, sections and
@@ -469,7 +475,12 @@ namespace DIIISPL
                 sb.AppendLine("clone = " + d.CloneGroup.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("hdr = " + d.Hdr.ToString(CultureInfo.InvariantCulture));
             }
-            WriteWhole(file, sb.ToString());
+            using (var buffer = new MemoryStream())
+            {
+                using (var writer = new StreamWriter(buffer, new UTF8Encoding(true)))
+                    writer.Write(sb.ToString());
+                return buffer.ToArray();
+            }
         }
 
         /// <summary>
@@ -482,42 +493,30 @@ namespace DIIISPL
         /// healthy. We write alongside and swap in one move: Replace on NTFS
         /// either goes through whole or does not go through.
         /// </summary>
-        private static void WriteWhole(string file, string text)
+        internal static void WriteWhole(string file, byte[] bytes, bool create)
         {
-            var encoding = new UTF8Encoding(true);
-            if (!File.Exists(file)) { File.WriteAllText(file, text, encoding); return; }
-
-            string temp = file + ".new";
+            string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), Path.GetRandomFileName());
+            bool owned = false;
             try
             {
-                try
+                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    File.WriteAllText(temp, text, encoding);
-                    // Without a backup copy: it would be left lying next to the profiles.
-                    // Replace without it is an ordinary swap of a directory entry.
-                    File.Replace(temp, file, null);
+                    owned = true;
+                    output.Write(bytes, 0, bytes.Length);
+                    output.Flush(true);
                 }
-                catch (IOException)
-                {
-                    // Replace does not work across a volume boundary and on network drives, where
-                    // the profiles folder may well turn out to be. Then we write as before:
-                    // worse, but better than not saving.
-                    File.WriteAllText(file, text, encoding);
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    File.WriteAllText(file, text, encoding);
-                }
+                // A new name may have been taken since validation. Move never overwrites it.
+                // A failed replace must not fall through to a truncating write.
+                if (create) File.Move(temp, file);
+                else File.Replace(temp, file, null);
+                owned = false;
             }
             finally
             {
-                // Cleanup must be here, not in the catch branches. Previously it stood
-                // after the fallback write — and on a read-only file it did not
-                // run at all: the fallback write threw the same
-                // exception, and `.new` stayed lying there forever. That is, cleanup
-                // did not work exactly on the failure for which catch was written.
-                try { if (File.Exists(temp)) File.Delete(temp); }
-                catch { }
+                if (owned)
+                    try { File.Delete(temp); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
             }
         }
 
@@ -660,7 +659,7 @@ namespace DIIISPL
                 // what the monitor can do. A negative value means nothing.
                 if (d.Width < 0) d.Width = 0;
                 if (d.Height < 0) d.Height = 0;
-                if (d.Hz < 0 || d.Hz > 1000) d.Hz = 0;
+                if (double.IsNaN(d.Hz) || d.Hz < 0 || d.Hz > 1000) d.Hz = 0;
 
                 // HDR: "leave alone", "turn off", "turn on".
                 if (d.Hdr < -1 || d.Hdr > 1) d.Hdr = -1;

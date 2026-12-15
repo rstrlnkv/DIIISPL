@@ -120,6 +120,14 @@ namespace DIIISPL
             }
         }
 
+        public static bool Matches(string text, uint modifiers, uint key)
+        {
+            uint parsedModifiers, parsedKey;
+            string error;
+            return TryParse(text, out parsedModifiers, out parsedKey, out error)
+                && parsedModifiers == modifiers && parsedKey == key;
+        }
+
         /// <summary>Parses "Ctrl+Alt+1", "Win+F12", "Pause".</summary>
         public static bool TryParse(string text, out uint modifiers, out uint vk, out string error)
         {
@@ -150,6 +158,7 @@ namespace DIIISPL
                 else if (string.Equals(p, "Alt", StringComparison.OrdinalIgnoreCase)) modifiers |= MOD_ALT;
                 else if (string.Equals(p, "Shift", StringComparison.OrdinalIgnoreCase)) modifiers |= MOD_SHIFT;
                 else if (string.Equals(p, "Win", StringComparison.OrdinalIgnoreCase) || string.Equals(p, "Windows", StringComparison.OrdinalIgnoreCase)) modifiers |= MOD_WIN;
+                else if (keyPart != null) { error = Text.ComboMultipleKeys; return false; }
                 else keyPart = p;
             }
 
