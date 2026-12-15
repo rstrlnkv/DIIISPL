@@ -8,7 +8,7 @@
 //  3. The About/Licenses string keys exist in both languages of src\Lang.cs.
 //  4. LICENSE and licenses\*.txt exist and hold the expected licence text.
 //  5. LicensesWindow is mentioned in other sources only inside #if DEV.
-//  6. Each licenses.* resource LicensesWindow reads is embedded by scripts\build.cmd from the right file.
+//  6. Each licenses.* resource LicensesWindow reads is embedded by scripts\compile-managed.cmd from the right file.
 
 using System;
 using System.Collections.Generic;
@@ -152,7 +152,7 @@ namespace DIIISPL
         // Each resource LicensesWindow reads must be embedded by the Dev build, from the right file.
         private static void Resources(string root)
         {
-            string build = Read(root, Path.Combine("scripts", "build.cmd"));
+            string build = Read(root, Path.Combine("scripts", "compile-managed.cmd"));
             string win = Read(root, Path.Combine("src", "LicensesWindow.cs"));
             var map = new[] { new[] { "gpl3", "LICENSE" }, new[] { "detours", "licenses\\detours.txt" },
                 new[] { "wil", "licenses\\wil.txt" }, new[] { "cppwinrt", "licenses\\cppwinrt.txt" } };
@@ -160,7 +160,7 @@ namespace DIIISPL
             {
                 Check(win.Contains("\"licenses." + r[0] + "\""), "LicensesWindow.cs does not read licenses." + r[0]);
                 Check(Regex.IsMatch(build, "/resource:\"%ROOT%\\\\" + Regex.Escape(r[1]) + "\",licenses\\." + r[0] + @"(\s|$)"),
-                    "scripts\\build.cmd does not embed " + r[1] + " as licenses." + r[0]);
+                    "scripts\\compile-managed.cmd does not embed " + r[1] + " as licenses." + r[0]);
             }
         }
 

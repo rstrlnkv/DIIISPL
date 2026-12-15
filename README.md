@@ -59,7 +59,7 @@ How to use every feature: [MANUAL.md](MANUAL.md).
 
 ## Build from source
 
-Run `scripts\build.cmd` for Stable or `scripts\build.cmd dev` for Dev. The build needs the .NET Framework C# compiler included in Windows 11 and a full Git clone. An explicit argument overrides `DIIISPL_CHANNEL`. A local build shows the Git commit count.
+Run `scripts\build.cmd` for Stable or `scripts\build.cmd dev` for Dev. Use a full Git clone, Windows 11 and .NET Framework 4.8. The build downloads [Roslyn 5.0.0](https://api.nuget.org/v3-flatcontainer/microsoft.net.compilers.toolset/5.0.0/microsoft.net.compilers.toolset.5.0.0.nupkg) from NuGet and verifies its SHA-256 before extraction. For offline builds set DIIISPL_ROSLYN_PACKAGE to the absolute path of that .nupkg. With identical inputs, framework libraries, channel and build metadata, repeated unsigned builds produce the same DIIISPL.exe. Signing and installer packaging are outside this guarantee. An explicit argument overrides `DIIISPL_CHANNEL`. A local build shows the Git commit count.
 
 For distribution, `DIIISPL_BUILD_PLAN` points to the JSON result of a verified reservation for the exact source commit and channel. The build checks that input and embeds the reserved number and display ID. The installer uses only the numeric version from the source.
 
