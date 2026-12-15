@@ -24,11 +24,10 @@ namespace DIIISPL
     {
         private class Group
         {
-            public string Key;
             public LayoutDisplay Rep;                       // group representative (sets position and mode)
             public List<LayoutDisplay> Members = new List<LayoutDisplay>();
             public List<MonitorInfo> Monitors = new List<MonitorInfo>();
-            public uint SourceId;
+            public List<Native.DISPLAYCONFIG_PATH_INFO> Templates;
             public int ModeIndex;
         }
 
@@ -220,7 +219,7 @@ namespace DIIISPL
             var byId = new Dictionary<string, MonitorInfo>();
             foreach (var m in Monitors.Enumerate()) byId[m.Identity] = m;
 
-            var groupSource = new Dictionary<int, uint>();
+            var groupSource = new Dictionary<int, string>();
             foreach (var d in layout.Displays)
             {
                 if (!d.Enabled || d.CloneGroup < 0) continue;
@@ -240,9 +239,9 @@ namespace DIIISPL
                 // configuration does not bring it up, and the screen stays dark. It must not be counted
                 // as "duplicate came together".
                 if (!mon.Active) return false;
-                uint src;
-                if (!groupSource.TryGetValue(d.CloneGroup, out src)) groupSource[d.CloneGroup] = mon.SourceId;
-                else if (src != mon.SourceId) return false;
+                string src;
+                if (!groupSource.TryGetValue(d.CloneGroup, out src)) groupSource[d.CloneGroup] = mon.SourceKey;
+                else if (src != mon.SourceKey) return false;
             }
             return true;
         }
@@ -271,7 +270,6 @@ namespace DIIISPL
                 if (!groupByKey.TryGetValue(key, out g))
                 {
                     g = new Group();
-                    g.Key = key;
                     g.Rep = d;
                     groupByKey[key] = g;
                     groups.Add(g);
@@ -296,51 +294,14 @@ namespace DIIISPL
             }
 
             // --- handing out source ids: one group = one desktop ---
-            var usedSources = new Dictionary<string, bool>();
-            foreach (var g in groups)
+            int failedGroup;
+            var templates = DisplaySources.Allocate(allPaths, groups.ConvertAll(g => g.Monitors), out failedGroup);
+            if (templates == null)
             {
-                var candidates = new List<uint>(g.Monitors[0].ValidSourceIds);
-                for (int i = 1; i < g.Monitors.Count; i++)
-                {
-                    var keep = new List<uint>();
-                    foreach (uint s in candidates) if (g.Monitors[i].ValidSourceIds.Contains(s)) keep.Add(s);
-                    candidates = keep;
-                }
-                candidates.Sort();
-
-                // First we try the source on which these outputs work right now:
-                // the video card does not support every "source + pair of outputs" combination,
-                // and the lowest free number taken at random may turn out unworkable.
-                uint current = 0;
-                bool hasCurrent = g.Monitors[0].Active;
-                if (hasCurrent)
-                {
-                    current = g.Monitors[0].SourceId;
-                    for (int i = 1; i < g.Monitors.Count && hasCurrent; i++)
-                        if (!g.Monitors[i].Active || g.Monitors[i].SourceId != current) hasCurrent = false;
-                }
-                if (hasCurrent && candidates.Contains(current))
-                {
-                    candidates.Remove(current);
-                    candidates.Insert(0, current);
-                }
-
-                bool assigned = false;
-                foreach (uint s in candidates)
-                {
-                    string ukey = g.Monitors[0].Adapter.Key + "/" + s;
-                    if (usedSources.ContainsKey(ukey)) continue;
-                    g.SourceId = s;
-                    usedSources[ukey] = true;
-                    assigned = true;
-                    break;
-                }
-                if (!assigned)
-                {
-                    res.Error = Text.NoFreeDesktop(g.Rep.Name);
-                    return -1;
-                }
+                res.Error = Text.NoFreeDesktop(groups[failedGroup].Rep.Name);
+                return -1;
             }
+            for (int i = 0; i < groups.Count; i++) groups[i].Templates = templates[i];
 
             // --- source modes (one per group) ---
             var modes = new List<Native.DISPLAYCONFIG_MODE_INFO>();
@@ -348,8 +309,8 @@ namespace DIIISPL
             {
                 var mode = new Native.DISPLAYCONFIG_MODE_INFO();
                 mode.infoType = Native.DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
-                mode.id = g.SourceId;
-                mode.adapterId = g.Monitors[0].Adapter;
+                mode.id = g.Templates[0].sourceInfo.id;
+                mode.adapterId = g.Templates[0].sourceInfo.adapterId;
                 // the source mode is set in the panel's "native" orientation: Windows applies
                 // rotation on top of it itself, and the rotated sides are not needed here
                 mode.modeInfo.sourceMode.width = (uint)Math.Max(640, g.Rep.Width);
@@ -397,15 +358,7 @@ namespace DIIISPL
                     LayoutDisplay d = g.Members[i];
                     MonitorInfo mon = g.Monitors[i];
 
-                    Native.DISPLAYCONFIG_PATH_INFO path;
-                    if (!FindTemplate(allPaths, mon, g.SourceId, out path))
-                    {
-                        res.Warnings.Add(Text.CannotAttach(d.Name));
-                        continue;
-                    }
-
-                    path.sourceInfo.adapterId = mon.Adapter;
-                    path.sourceInfo.id = g.SourceId;
+                    var path = g.Templates[i];
                     path.sourceInfo.modeInfoIdx = (uint)g.ModeIndex;
                     path.sourceInfo.statusFlags = 0;
 
@@ -545,15 +498,15 @@ namespace DIIISPL
             }
 
             // we check duplication by source id: a group must sit on one source
-            var groupSource = new Dictionary<int, uint>();
+            var groupSource = new Dictionary<int, string>();
             foreach (var d in layout.Displays)
             {
                 if (!d.Enabled || d.CloneGroup < 0) continue;
                 MonitorInfo mon;
                 if (!byId.TryGetValue(d.Identity, out mon) || !mon.Active) continue;
-                uint src;
-                if (!groupSource.TryGetValue(d.CloneGroup, out src)) groupSource[d.CloneGroup] = mon.SourceId;
-                else if (src != mon.SourceId)
+                string src;
+                if (!groupSource.TryGetValue(d.CloneGroup, out src)) groupSource[d.CloneGroup] = mon.SourceKey;
+                else if (src != mon.SourceKey)
                     res.Warnings.Add(Text.NotCloned(d.Name));
             }
 
@@ -736,26 +689,6 @@ namespace DIIISPL
             if (self == null || self.CloneGroup < 0) return false;
             foreach (var o in layout.Displays)
                 if (!ReferenceEquals(o, self) && o.Enabled && o.CloneGroup == self.CloneGroup) return true;
-            return false;
-        }
-
-        private static bool FindTemplate(Native.DISPLAYCONFIG_PATH_INFO[] all, MonitorInfo mon, uint sourceId,
-            out Native.DISPLAYCONFIG_PATH_INFO path)
-        {
-            // exact match of source+target
-            foreach (var p in all)
-            {
-                if (p.targetInfo.adapterId.Key == mon.Adapter.Key && p.targetInfo.id == mon.TargetId &&
-                    p.sourceInfo.id == sourceId)
-                { path = p; return true; }
-            }
-            // any path to this monitor — we substitute the source ourselves
-            foreach (var p in all)
-            {
-                if (p.targetInfo.adapterId.Key == mon.Adapter.Key && p.targetInfo.id == mon.TargetId)
-                { path = p; return true; }
-            }
-            path = new Native.DISPLAYCONFIG_PATH_INFO();
             return false;
         }
 

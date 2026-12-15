@@ -1687,7 +1687,7 @@ namespace DIIISPL
             foreach (var other in _profiles)
             {
                 if (ReferenceEquals(other, _current)) continue;
-                if (!string.Equals(other.Hotkey, combo, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Hotkey.Matches(other.Hotkey, mods, vk)) continue;
                 UpdateStatus(Text.ComboBusy(combo, other.Name));
                 return;
             }

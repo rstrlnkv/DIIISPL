@@ -117,8 +117,8 @@ namespace DIIISPL
                     var a = on[i];
                     var b = on[j];
                     if (a.CloneGroup >= 0 && a.CloneGroup == b.CloneGroup) continue;   // a duplicate lies on top deliberately
-                    if (a.X < b.X + b.DesktopWidth && b.X < a.X + a.DesktopWidth &&
-                        a.Y < b.Y + b.DesktopHeight && b.Y < a.Y + a.DesktopHeight)
+                    if (a.X < (long)b.X + b.DesktopWidth && b.X < (long)a.X + a.DesktopWidth &&
+                        a.Y < (long)b.Y + b.DesktopHeight && b.Y < (long)a.Y + a.DesktopHeight)
                         return Text.Overlap(a.Name, b.Name);
                 }
             return null;
@@ -198,8 +198,8 @@ namespace DIIISPL
             if (!ignoreAbsent && wanted != present.Count) return false;
             if (present.Count == 0 || present.Count != active.Count) return false;
 
-            var groupSource = new Dictionary<int, uint>();
-            var soloSources = new List<uint>();
+            var groupSource = new Dictionary<int, string>();
+            var soloSources = new HashSet<string>();
 
             foreach (var d in present)
             {
@@ -211,14 +211,13 @@ namespace DIIISPL
 
                 if (d.CloneGroup >= 0)
                 {
-                    uint src;
-                    if (!groupSource.TryGetValue(d.CloneGroup, out src)) groupSource[d.CloneGroup] = mon.SourceId;
-                    else if (src != mon.SourceId) return false;
+                    string src;
+                    if (!groupSource.TryGetValue(d.CloneGroup, out src)) groupSource[d.CloneGroup] = mon.SourceKey;
+                    else if (src != mon.SourceKey) return false;
                 }
                 else
                 {
-                    if (soloSources.Contains(mon.SourceId)) return false;
-                    soloSources.Add(mon.SourceId);
+                    if (!soloSources.Add(mon.SourceKey)) return false;
                 }
             }
 
@@ -251,10 +250,7 @@ namespace DIIISPL
             }
 
             // we compare positions relative to the primary screen — the shift itself does not matter
-            LayoutDisplay origin = null;
-            foreach (var d in present) if (d.Primary) { origin = d; break; }
-            if (origin == null) foreach (var d in present) { origin = d; break; }
-            if (origin == null) return false;
+            LayoutDisplay origin = primary ?? present[0];
 
             MonitorInfo originMon = active[origin.Identity];
 
@@ -382,7 +378,7 @@ namespace DIIISPL
                 if (m.Active)
                 {
                     // the same source id on several outputs = duplication
-                    string key = m.Adapter.Key + "/" + m.SourceId;
+                    string key = m.SourceKey;
                     int g;
                     if (!groupBySource.TryGetValue(key, out g))
                     {
@@ -660,7 +656,7 @@ namespace DIIISPL
                 // what the monitor can do. A negative value means nothing.
                 if (d.Width < 0) d.Width = 0;
                 if (d.Height < 0) d.Height = 0;
-                if (d.Hz < 0 || d.Hz > 1000) d.Hz = 0;
+                if (double.IsNaN(d.Hz) || d.Hz < 0 || d.Hz > 1000) d.Hz = 0;
 
                 // HDR: "leave alone", "turn off", "turn on".
                 if (d.Hdr < -1 || d.Hdr > 1) d.Hdr = -1;

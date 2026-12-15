@@ -116,11 +116,7 @@ namespace DIIISPL
                 // the previous one was rebuilding the screens and did not live to the end. This is exactly the
                 // case the pause was written for.
                 if (gate._held && File.Exists(BusyPath))
-                {
                     gate._forceFullPause = true;
-                    try { File.Delete(BusyPath); }
-                    catch { }
-                }
             }
             catch
             {
@@ -179,7 +175,12 @@ namespace DIIISPL
                 File.WriteAllText(StampPath,
                     DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture));
             }
-            catch { /* nowhere to write — the in-process pause remains */ }
+            catch
+            {
+                // Keep the marker until a timestamp is durable enough for the next process to read.
+                _fallback = DateTime.UtcNow;
+                return;
+            }
             _fallback = DateTime.UtcNow;
 
             try { if (File.Exists(BusyPath)) File.Delete(BusyPath); }

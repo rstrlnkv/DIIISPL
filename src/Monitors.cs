@@ -29,7 +29,10 @@ namespace DIIISPL
         public string ConnectionType;    // HDMI / DisplayPort / ...
 
         public bool Active;
+        public Native.LUID SourceAdapter;
         public uint SourceId;
+        // A source number is local to its adapter.
+        public string SourceKey { get { return DisplaySources.Key(SourceAdapter, SourceId); } }
         public string GdiName;           // \\.\DISPLAY1 — only for active ones
 
         public int X, Y;
@@ -49,6 +52,105 @@ namespace DIIISPL
         public List<Resolution> Modes = new List<Resolution>();
         public bool ModesAreApproximate;
 
+    }
+
+    internal static class DisplaySources
+    {
+        public static string Key(Native.LUID adapter, uint id)
+        {
+            return adapter.Key + "/" + id;
+        }
+
+        private class Choice
+        {
+            public string Source;
+            public List<Native.DISPLAYCONFIG_PATH_INFO> Paths;
+        }
+
+        // Use one query snapshot for both allocation and path construction.
+        private static List<Choice> Options(Native.DISPLAYCONFIG_PATH_INFO[] paths, List<MonitorInfo> monitors)
+        {
+            var candidates = new Dictionary<string, List<Native.DISPLAYCONFIG_PATH_INFO>>();
+            string current = monitors[0].SourceKey;
+            for (int i = 0; i < monitors.Count; i++)
+            {
+                MonitorInfo m = monitors[i];
+                if (!m.Active || m.SourceKey != current) current = null;
+                foreach (var path in paths)
+                {
+                    if (path.targetInfo.adapterId.Key != m.Adapter.Key || path.targetInfo.id != m.TargetId) continue;
+                    if (path.targetInfo.targetAvailable == 0 && (path.flags & Native.DISPLAYCONFIG_PATH_ACTIVE) == 0) continue;
+                    string key = Key(path.sourceInfo.adapterId, path.sourceInfo.id);
+                    List<Native.DISPLAYCONFIG_PATH_INFO> group;
+                    if (!candidates.TryGetValue(key, out group))
+                    {
+                        if (i != 0) continue;
+                        candidates[key] = group = new List<Native.DISPLAYCONFIG_PATH_INFO>();
+                    }
+                    // Exactly one template per member, in monitor order.
+                    if (group.Count == i) group.Add(path);
+                }
+            }
+
+            var choices = new List<Choice>();
+            foreach (var pair in candidates)
+                if (pair.Value.Count == monitors.Count)
+                    choices.Add(new Choice { Source = pair.Key, Paths = pair.Value });
+            choices.Sort(delegate(Choice a, Choice b)
+            {
+                if (a.Source == b.Source) return 0;
+                if (a.Source == current) return -1;
+                if (b.Source == current) return 1;
+                var x = a.Paths[0].sourceInfo;
+                var y = b.Paths[0].sourceInfo;
+                int byId = x.id.CompareTo(y.id);
+                return byId != 0 ? byId : x.adapterId.Key.CompareTo(y.adapterId.Key);
+            });
+            return choices;
+        }
+
+        // A free choice always wins. Only a blocked group may displace a previous
+        // assignment. Each search visits a source at most once and updates the
+        // matching only while unwinding a successful path to a free source.
+        private static bool Assign(int group, List<Choice>[] options, Dictionary<string, int> owners,
+            Choice[] selected, HashSet<string> visited)
+        {
+            foreach (var choice in options[group])
+            {
+                if (owners.ContainsKey(choice.Source)) continue;
+                owners[choice.Source] = group;
+                selected[group] = choice;
+                return true;
+            }
+            foreach (var choice in options[group])
+            {
+                if (!visited.Add(choice.Source)) continue;
+                if (!Assign(owners[choice.Source], options, owners, selected, visited)) continue;
+                owners[choice.Source] = group;
+                selected[group] = choice;
+                return true;
+            }
+            return false;
+        }
+
+        public static List<Native.DISPLAYCONFIG_PATH_INFO>[] Allocate(Native.DISPLAYCONFIG_PATH_INFO[] paths,
+            List<List<MonitorInfo>> groups, out int failedGroup)
+        {
+            var options = new List<Choice>[groups.Count];
+            var selected = new Choice[groups.Count];
+            var owners = new Dictionary<string, int>();
+            for (int i = 0; i < groups.Count; i++)
+            {
+                options[i] = Options(paths, groups[i]);
+                if (!Assign(i, options, owners, selected, new HashSet<string>()))
+                {
+                    failedGroup = i;
+                    return null;
+                }
+            }
+            failedGroup = -1;
+            return Array.ConvertAll(selected, choice => choice.Paths);
+        }
     }
 
     internal static class Monitors
@@ -117,6 +219,7 @@ namespace DIIISPL
                 if (active)
                 {
                     mon.Active = true;
+                    mon.SourceAdapter = path.sourceInfo.adapterId;
                     mon.SourceId = path.sourceInfo.id;
                     mon.Rotation = path.targetInfo.rotation;
                     mon.Scaling = path.targetInfo.scaling;

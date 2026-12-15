@@ -132,6 +132,7 @@ namespace DIIISPL
             // hotkeys
             d["err.hotkeyProblem"] = "{0} — {1}";
             d["combo.empty"] = "empty shortcut";
+            d["combo.multipleKeys"] = "choose only one key besides the modifiers";
             d["combo.noKey"] = "no key given in “{0}”";
             d["combo.unknownKey"] = "unknown key “{0}”";
             d["combo.needsModifier"] = "add Ctrl, Alt or Win — otherwise the key stops working in every other program";
@@ -494,6 +495,7 @@ namespace DIIISPL
 
             d["err.hotkeyProblem"] = "{0} — {1}";
             d["combo.empty"] = "пустое сочетание";
+            d["combo.multipleKeys"] = "выберите только одну клавишу помимо модификаторов";
             d["combo.noKey"] = "не указана клавиша в «{0}»";
             d["combo.unknownKey"] = "неизвестная клавиша «{0}»";
             d["combo.needsModifier"] = "добавьте Ctrl, Alt или Win — иначе клавиша перестанет работать в других программах";

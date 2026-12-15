@@ -299,6 +299,7 @@ namespace DIIISPL
 
         // ------------------------------------------------------------------ hotkeys
         public static string ComboEmpty { get { return G("combo.empty"); } }
+        public static string ComboMultipleKeys { get { return G("combo.multipleKeys"); } }
         public static string ComboNoKey(string text) { return G("combo.noKey", text); }
         public static string ComboUnknownKey(string key) { return G("combo.unknownKey", key); }
         public static string ComboNeedsModifier { get { return G("combo.needsModifier"); } }

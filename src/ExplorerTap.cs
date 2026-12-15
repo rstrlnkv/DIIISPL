@@ -107,8 +107,9 @@ namespace DIIISPL
                     return null;
                 }
 
-                _service = (ITaskbarAppearanceService)Marshal.GetObjectForIUnknown(raw);
-                Marshal.Release(raw);
+                // The native reference is ours even if wrapping or casting the service fails.
+                try { _service = (ITaskbarAppearanceService)Marshal.GetObjectForIUnknown(raw); }
+                finally { Marshal.Release(raw); }
 
                 // Ask to restore the taskbar to the system look when DIIISPL closes — but only if
                 // the program is long-lived. For a one-shot command this is suicidal:
