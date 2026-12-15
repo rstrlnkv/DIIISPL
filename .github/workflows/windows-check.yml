@@ -47,6 +47,18 @@ jobs:
       - name: Test About and download options with isolated settings
         shell: powershell
         run: .\tests\about-check.ps1
+      - name: Exercise profiles, offline editor flows and taskbar service lifetime
+        if: runner.environment == 'github-hosted' && github.repository == 'rstrlnkv/DIIISPL' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: pwsh
+        run: |
+          foreach ($check in 'profile-check', 'offline-flows') {
+            pwsh -NoProfile -NonInteractive -File "tests/$check.ps1"
+            if ($LASTEXITCODE) { exit 1 }
+            pwsh -NoProfile -NonInteractive -File "tests/$check.ps1" -Dev
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          pwsh -NoProfile -NonInteractive -File tests/explorer-service-check.ps1
+          if ($LASTEXITCODE) { exit 1 }
       - name: Test build reservations and MSI inputs
         shell: bash
         run: bash tests/build-guard-check.sh
@@ -55,6 +67,10 @@ jobs:
         run: |
           call scripts\build.cmd || exit /b 1
           call installer\build-msi.cmd || exit /b 1
+      - name: Test MSI ownership and ordinary Setup in the disposable Windows VM
+        if: runner.environment == 'github-hosted' && github.repository == 'rstrlnkv/DIIISPL' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: pwsh
+        run: python -I -B tests/installer_lifecycle.py
   installer-vm:
     if: github.head_ref == 'work/installer-vm' && github.repository == 'rstrlnkv/DIIISPL' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-2022
