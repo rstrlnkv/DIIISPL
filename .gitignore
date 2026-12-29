@@ -47,7 +47,9 @@ tests/last-run.txt
 
 # channel of the last build: created by build.cmd, needed only by the installer
 /.channel
-# corecrew: internal Claude files and secrets stay out of this repo
+# Local workspace files and secrets
+/.local/
+.DS_Store
 CLAUDE.md
 CLAUDE.local.md
 AGENTS.md
