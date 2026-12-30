@@ -8,8 +8,8 @@ it does, build, installer, signing, release) is in [INTERNALS.md](INTERNALS.md).
 DIIISPL is a tray application for Windows 11 that stores monitor layouts as profiles and
 switches them with a hotkey.
 
-- It is written in C# 5 and compiled by `csc.exe` of .NET Framework from `scripts\build.cmd`. There is
-  no NuGet and no project file.
+- `scripts/build.cmd` calls `scripts/roslyn.cmd` to verify the pinned Roslyn package
+  from NuGet. `scripts/compile-managed.cmd` compiles the app against .NET Framework 4.8.
 - It does not ask Windows to restore a saved configuration. It builds the CCD path and mode
   arrays (`DISPLAYCONFIG_PATH_INFO`, `DISPLAYCONFIG_MODE_INFO`) itself and passes them to
   `SetDisplayConfig`.
@@ -45,7 +45,7 @@ Folders:
 - `installer/` the WiX 3 MSI.
 - `tests/` the self-test.
 - `tools/` the icon generator.
-- `.github/workflows/release.yml` the release build.
+- `.github/workflows/release.yml` read-only tag and source validation.
 
 ## Invariants
 
@@ -60,8 +60,9 @@ Folders:
   taskbars are reset, because the taskbars are recreated.
 - Taskbar windows are found with `FindWindowEx` by class, never with `EnumWindows`.
 - The Stable channel has no taskbar code and no DLL; nothing is loaded into `explorer.exe`.
-- The release tag decides the version and the channel: `vX.Y.Z` is Stable, `vX.Y.Z-dev.N` is
-  Dev.
+- The build selects Stable or Dev independently of tag validation. The validator accepts
+  `vX.Y.Z` for Stable and `vX.Y.Z-dev.N` or `vX.Y.Z-alpha.N` for Dev.
+  See [release metadata](INTERNALS.md#release).
 
 ## Boundaries
 
@@ -69,8 +70,7 @@ Folders:
   interface `ITaskbarAppearanceService`. It depends on undocumented Explorer internals.
 - `tests\run-tests.cmd` switches real monitors and is written for the author's three-monitor
   setup. It does not run in CI.
-- The signing certificate and its password are never in the repository (only on the key
-  owner's machine and in the CI secrets).
+- The tag workflow cannot build, sign or publish a release.
 - The maintainers' private working notes are kept outside this repository.
 
 ## Build, installer, signing, release
