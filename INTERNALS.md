@@ -110,10 +110,10 @@ battery.
 
 ## Building
 
-Locally, without a CI builder:
+To build Stable locally:
 
 ```
-scripts\build.cmd
+scripts\build.cmd stable
 ```
 
 Use a full Git checkout on Windows 11 with .NET Framework 4.8. The build obtains
@@ -121,8 +121,12 @@ Roslyn 5.0.0 from NuGet through `scripts\roslyn.cmd` and verifies the package SH
 For an offline compiler source, set `DIIISPL_ROSLYN_PACKAGE` to a local copy of that
 same package. The build checks its digest too.
 
-An explicit channel takes precedence over `DIIISPL_CHANNEL`. If neither is set, the build
-defaults to Stable. To include taskbar settings and the `/taskbar` commands, build Dev:
+Both `scripts/build.cmd` and `installer/build-msi.cmd` use the first argument as the
+channel. With no argument or an empty one, they use `DIIISPL_CHANNEL`. If that variable
+is also unset or empty, they default to Stable. Both scripts reject any channel other
+than `stable` or `dev` (case-insensitive).
+
+To include taskbar settings and the `/taskbar` commands, build Dev:
 
 ```
 scripts\build.cmd dev
@@ -191,12 +195,12 @@ tray icon is taken from the same place, with the required size specified.
 
 ## Installer and signing
 
-To build the package from source:
+Choose the command that matches the application you just built.
 
-```
-installer\build-msi.cmd          stable package
-installer\build-msi.cmd dev      Dev channel package
-```
+| Channel | Package command |
+| --- | --- |
+| Stable | `installer\build-msi.cmd stable` |
+| Dev | `installer\build-msi.cmd dev` |
 
 The script fetches the WiX toolset itself; it does not have to be installed on the system. Of
 the ready-made files it needs `DIIISPL.exe` built for **the same channel**, otherwise the
@@ -231,10 +235,14 @@ for Dev. It rejects Beta tags. Numeric components have no leading zeros, and `N`
 at 1. Acceptance by the validator alone does not establish compatibility with installed
 updaters.
 
-- In [AssemblyInfo.cs](src/AssemblyInfo.cs), declare each version attribute once.
-  `AssemblyVersion` and `AssemblyFileVersion` must each have four numeric components
-  starting with `X.Y.Z`. `AssemblyInformationalVersion` must match the full tag without
-  the leading `v`, including any suffix.
+- The validator reads [AssemblyInfo.cs](src/AssemblyInfo.cs) as text without evaluating
+  preprocessor directives. It expects exactly one string literal for each version
+  attribute. `AssemblyVersion` and `AssemblyFileVersion` must each have four numeric
+  components starting with `X.Y.Z`.
+- For `AssemblyInformationalVersion`, the validator matches the literal in the `#else`
+  branch against the full tag without the leading `v`, including any suffix. At compile
+  time, the `STABLE` branch uses the expression `DIIISPL.BuildInfo.BaseVersion`, which
+  does not count as a second literal.
 - In [CHANGELOG.md](CHANGELOG.md) and [CHANGELOG.ru.md](CHANGELOG.ru.md), the first two
   level-two headings must be `## [Unreleased]` and `## [version] - YYYY-MM-DD`.
   Use the informational version and a valid calendar date.

@@ -9,7 +9,10 @@ DIIISPL is a tray application for Windows 11 that stores monitor layouts as prof
 switches them with a hotkey.
 
 - `scripts/build.cmd` calls `scripts/roslyn.cmd` to verify the pinned Roslyn package
-  from NuGet. `scripts/compile-managed.cmd` compiles the app against .NET Framework 4.8.
+  from NuGet. The supported build environment is Windows 11 with .NET Framework 4.8.
+  `scripts/compile-managed.cmd` looks for `mscorlib.dll` in the installed
+  `Framework64\v4.0.30319` directory first, then in `Framework\v4.0.30319`.
+  It references `System.Xaml.dll` there and the WPF assemblies in its `WPF` subdirectory.
 - It does not ask Windows to restore a saved configuration. It builds the CCD path and mode
   arrays (`DISPLAYCONFIG_PATH_INFO`, `DISPLAYCONFIG_MODE_INFO`) itself and passes them to
   `SetDisplayConfig`.
@@ -70,7 +73,7 @@ Folders:
   interface `ITaskbarAppearanceService`. It depends on undocumented Explorer internals.
 - `tests\run-tests.cmd` switches real monitors and is written for the author's three-monitor
   setup. It does not run in CI.
-- The tag workflow cannot build, sign or publish a release.
+- The tag workflow does not build, sign or publish a release.
 - The maintainers' private working notes are kept outside this repository.
 
 ## Build, installer, signing, release
