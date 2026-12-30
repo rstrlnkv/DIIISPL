@@ -110,10 +110,10 @@ battery.
 
 ## Building
 
-Locally, without a CI builder:
+To build Stable locally:
 
 ```
-scripts\build.cmd
+scripts\build.cmd stable
 ```
 
 Use a full Git checkout on Windows 11 with .NET Framework 4.8. The build obtains
@@ -121,8 +121,12 @@ Roslyn 5.0.0 from NuGet through `scripts\roslyn.cmd` and verifies the package SH
 For an offline compiler source, set `DIIISPL_ROSLYN_PACKAGE` to a local copy of that
 same package. The build checks its digest too.
 
-With no arguments the Stable channel is built. The Dev build, with its own taskbar settings
-and the `/taskbar` commands, is built like this:
+Both `scripts/build.cmd` and `installer/build-msi.cmd` use the first argument as the
+channel. With no argument or an empty one, they use `DIIISPL_CHANNEL`. If that variable
+is also unset or empty, they default to Stable. Both scripts reject any channel other
+than `stable` or `dev` (case-insensitive).
+
+To include taskbar settings and the `/taskbar` commands, build Dev:
 
 ```
 scripts\build.cmd dev
@@ -191,12 +195,12 @@ tray icon is taken from the same place, with the required size specified.
 
 ## Installer and signing
 
-To build the package from source:
+Choose the command that matches the application you just built.
 
-```
-installer\build-msi.cmd          stable package
-installer\build-msi.cmd dev      Dev channel package
-```
+| Channel | Package command |
+| --- | --- |
+| Stable | `installer\build-msi.cmd stable` |
+| Dev | `installer\build-msi.cmd dev` |
 
 The script fetches the WiX toolset itself; it does not have to be installed on the system. Of
 the ready-made files it needs `DIIISPL.exe` built for **the same channel**, otherwise the
@@ -210,70 +214,63 @@ Segoe UI instead of Tahoma. The mark on the banner is pushed to the right edge n
 the installer stretches the description under the title almost up to it, and a larger mark
 ended up right on top of the text.
 
-### What it is signed with
+### Signing
 
-The build signs the program, the library and the package if `installer\sign.thumbprint` with
-the certificate thumbprint lies next to the scripts (or the `DIIISPL_SIGN_THUMBPRINT` variable
-is set). With no certificate, signing is silently skipped and the build goes on as usual.
-
-Binaries are signed not in place but as copies in `installer\obj\stage`: the styling library is
-loaded into Explorer, the program may be running, and `signtool` would run into a busy file.
-This also keeps the build from modifying the working directory.
-
-A timestamp is mandatory: without it a signature stops being considered valid on the day the
-certificate expires, even for files released long before.
-
-The signing certificate is not in the repository, only on the key owner's machine and in the
-builder's secrets.
-
-A self-signed certificate removes the warning only on machines where its root is added to the
-trusted ones. For distribution a certificate from a certification authority is needed: since
-June 2023 its private key must be kept in attested hardware or a cloud signing service, and
-such certificates are no longer issued as a `.pfx` file.
+The installer build stages copies of the application and, for Dev, the styling library
+in `installer/obj/stage` so signing can leave the original binaries in place.
+[sign.cmd](installer/sign.cmd) can skip signing when no certificate is selected
+or the Windows SDK signing tool is unavailable. It requests a timestamp when
+it signs. A successful build alone does not establish that the package is signed.
 
 ## Release
 
-Before tagging, write the section for the new version in [CHANGELOG.ru.md](CHANGELOG.ru.md) and
-[CHANGELOG.md](CHANGELOG.md): the builder takes the release description from there and fails
-if the section is missing in either language. The heading carries the number from the tag in
-square brackets: `## [0.1.3-dev.1] - 2026-08-21`.
+### Tag validation
 
-The version in `src/AssemblyInfo.cs` (`AssemblyVersion` and `AssemblyFileVersion`) must also be
-written before the tag: the builder does not edit it but compares it with the tag, and fails if
-the first three parts differ or if the first released heading of CHANGELOG.md /
-CHANGELOG.ru.md (under `## [Unreleased]`) is not equal to the tag's version.
+On a push of a tag matching `v*`, [release.yml](.github/workflows/release.yml) checks out
+the tagged source and runs [validate-release-tag.ps1](scripts/validate-release-tag.ps1)
+with read-only repository permissions. It does not build, sign, upload or publish anything.
 
-The third version bump is `[assembly: AssemblyInformationalVersion("x.y.z[-dev.N]")]` in
-`src/AssemblyInfo.cs`: it must equal the whole tag, suffix included. It is what the About
-screen shows (the exe's `ProductVersion`), and `release.yml` fails the run if the attribute
-is missing, appears twice or differs from the tag. `tests\version-check.cmd` checks the form
-of the attribute and its first three parts locally; only `release.yml` compares it with the tag. The updater reads the suffix too: between equal x.y.z, `-dev.2` is newer
-than `-dev.1`, and a release without a suffix is newer than any `-dev.N` of its number.
+The validator accepts `vX.Y.Z` for Stable and either `vX.Y.Z-dev.N` or `vX.Y.Z-alpha.N`
+for Dev. It rejects Beta tags. Numeric components have no leading zeros, and `N` starts
+at 1. Acceptance by the validator alone does not establish compatibility with installed
+updaters.
 
-The `licenses/` folder and the `DEVRES` resources in `scripts\build.cmd` are Dev-only: the
-Stable build bundles no third-party component, so it embeds no licence text and has no
-Licences page. To bundle a new component, add it to `NOTICE.md`, put its licence text in
-`licenses/`, embed it in `scripts\build.cmd` (`DEVRES`, with an existence guard) and add a
-card to `src/LicensesWindow.cs`.
+- The validator reads [AssemblyInfo.cs](src/AssemblyInfo.cs) as text without evaluating
+  preprocessor directives. It expects exactly one string literal for each version
+  attribute. `AssemblyVersion` and `AssemblyFileVersion` must each have four numeric
+  components starting with `X.Y.Z`.
+- For `AssemblyInformationalVersion`, the validator matches the literal in the `#else`
+  branch against the full tag without the leading `v`, including any suffix. At compile
+  time, the `STABLE` branch uses the expression `DIIISPL.BuildInfo.BaseVersion`, which
+  does not count as a second literal.
+- In [CHANGELOG.md](CHANGELOG.md) and [CHANGELOG.ru.md](CHANGELOG.ru.md), the first two
+  level-two headings must be `## [Unreleased]` and `## [version] - YYYY-MM-DD`.
+  Use the informational version and a valid calendar date.
 
-The build number is the commit count (`git rev-list --count HEAD`), and `scripts\build.cmd`
-refuses to build before compiling if the count may be inexact: there is no git or no
-repository, the git root is not the repository root (the parent of `scripts\`), `GIT_DIR` or
-`GIT_WORK_TREE` is set, the clone is shallow, or there are replace refs or a grafts file.
-There is no fallback number. That is why the builder fetches the whole history
-(`fetch-depth: 0`). `build-msi.cmd` without `DIIISPL_VERSION` takes the version from
-`src/AssemblyInfo.cs`.
+### Build numbers and MSI versions
 
-The release is built by GitHub Actions on a tag, which also supplies the version:
+[scripts/build.cmd](scripts/build.cmd) reads the source commit and its full history.
+It rejects a shallow clone, a different repository root, `GIT_DIR`, `GIT_WORK_TREE`,
+replacement refs and grafts. There is no fallback when Git cannot count the history.
 
-```
-git push && git tag v0.1.1 && git push --tags
-```
+- **Local builds** use `git rev-list --count HEAD` as the build number when
+  `DIIISPL_BUILD_PLAN` is unset.
+- **Distribution builds** use `DIIISPL_BUILD_PLAN` to locate a reserved build plan
+  in JSON format. The build requires a detached HEAD or the matching channel branch
+  and checks tracked files against HEAD. [BuildMetadata.cs](scripts/BuildMetadata.cs)
+  checks the reservation against the source commit, Git count, channel, version and
+  MSI family. It verifies the build ID and rejects a reserved number below the Git count.
 
-The builder builds the program and the installer (and, for the Dev channel, the styling
-library too), signs them if the repository secrets hold a certificate (`SIGN_PFX` is the PFX
-in base64, `SIGN_PFX_PASSWORD` its password), and attaches the package to the release.
+Both paths generate `src/BuildInfo.g.cs` before compiling the application.
+[build-msi.cmd](installer/build-msi.cmd) uses only `X.Y.Z` for MSI `ProductVersion`,
+with component limits of 255, 255 and 65535. If supplied, `DIIISPL_VERSION` must match
+the numeric version in the source and executable. Neither the build number nor a
+prerelease suffix advances the MSI version.
 
-The tag sets not only the version but also the channel. No suffix means a Stable build; with a
-suffix (`v0.1.1-dev.1`) it is a Dev build: it goes out as a pre-release, and only it has the
-taskbar settings.
+### Dev licence resources
+
+[scripts/compile-managed.cmd](scripts/compile-managed.cmd) checks the licence files and
+sets `DEVRES` for Dev only. Stable omits the licence resources and the Licences window.
+For a new bundled Dev component, update [NOTICE.md](NOTICE.md), add its licence text
+to `licenses/`, include it in both the file check and `DEVRES`, and add a card in
+[LicensesWindow.cs](src/LicensesWindow.cs).
