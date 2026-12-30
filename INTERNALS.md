@@ -116,8 +116,10 @@ Locally, without a CI builder:
 scripts\build.cmd
 ```
 
-All it needs is the C# compiler from .NET Framework, which Windows 11 has by default. Nothing
-has to be downloaded or installed.
+Use a full Git checkout on Windows 11 with .NET Framework 4.8. The build obtains
+Roslyn 5.0.0 from NuGet through `scripts\roslyn.cmd` and verifies the package SHA-256.
+For an offline compiler source, set `DIIISPL_ROSLYN_PACKAGE` to a local copy of that
+same package. The build checks its digest too.
 
 With no arguments the Stable channel is built. The Dev build, with its own taskbar settings
 and the `/taskbar` commands, is built like this:
